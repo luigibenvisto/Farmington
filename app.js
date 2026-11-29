@@ -12,9 +12,8 @@
   "use strict";
 
   var L = window.FarmLogic;
-  var EVENTS = L.EVENTS;
   var MIN = 60000;
-  var SETTINGS_KEY = "farmingtonApp.settings.v3";
+  var SETTINGS_KEY = "farmingtonApp.settings.v4";
   var TRIPS_KEY = "farmingtonApp.trips.v1";
 
   // Per-phone choices (which screen, which driver). Not shared between phones.
@@ -32,8 +31,10 @@
   // ---------- Per-phone settings ----------
 
   function loadSettings() {
-    var s = { view: "request", reqType: "h2b", driverList: "h2b", currentEvent: EVENTS[0], driver: "Driver A" };
+    var s = { view: "driver", driverList: "stadium", driver: "Driver A" };
     try { Object.assign(s, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch (e) { /* defaults */ }
+    if (L.DRIVERS.indexOf(s.driver) < 0) s.driver = "Driver A";
+    if (s.driverList !== "h2b") s.driverList = "stadium";
     return s;
   }
 
@@ -75,16 +76,14 @@
 
   function people(n) { return n + (n === 1 ? " person" : " people"); }
 
-  function title(r) {
-    if (r.type === "h2b") return "H2B ride";
-    return r.direction === "dropoff" ? "To the stadium" : "Back after game";
-  }
+  function title() { return "H2B ride"; }
 
-  function meta(r) {
-    var parts = [];
-    if (r.type === "game") parts.push(r.event);
-    parts.push("Requested " + clockTime(r.createdAt));
-    return parts.join(" · ");
+  function meta(r) { return "Requested " + clockTime(r.createdAt); }
+
+  function h2bRequests() { return requests.filter(function (r) { return r.type === "h2b"; }); }
+
+  function stadiumDoc() {
+    return requests.filter(function (r) { return r.id === L.STADIUM_ID; })[0] || null;
   }
 
   function toast(msg) {
@@ -92,12 +91,6 @@
     els.toast.classList.add("show");
     clearTimeout(toast.t);
     toast.t = setTimeout(function () { els.toast.classList.remove("show"); }, 3000);
-  }
-
-  function fillSelect(select, values, selected) {
-    select.innerHTML = values.map(function (v) {
-      return "<option" + (v === selected ? " selected" : "") + ">" + esc(v) + "</option>";
-    }).join("");
   }
 
   function clampInput(input) {
@@ -143,16 +136,17 @@
     els.viewRequest.hidden = settings.view !== "request";
     els.viewDriver.hidden = settings.view !== "driver";
 
-    document.querySelectorAll("#view-request .type-toggle button").forEach(function (b) {
-      b.setAttribute("aria-checked", b.dataset.type === settings.reqType ? "true" : "false");
-    });
-    els.formH2b.hidden = settings.reqType !== "h2b";
-    els.formGame.hidden = settings.reqType !== "game";
     els.sent.hidden = true;
 
     document.querySelectorAll(".driver-toggle button").forEach(function (b) {
       b.setAttribute("aria-checked", b.dataset.list === settings.driverList ? "true" : "false");
     });
+    document.querySelectorAll(".driver-pick button").forEach(function (b) {
+      b.setAttribute("aria-checked", b.dataset.driver === settings.driver ? "true" : "false");
+    });
+    els.stadiumView.hidden = settings.driverList !== "stadium";
+    els.h2bView.hidden = settings.driverList !== "h2b";
+    updateRunButton();
   }
 
   function logHTML(r) {
@@ -177,7 +171,7 @@
     html += '<div class="item-meta left-chip">' + left + " of " + r.headCount + " still to go</div>";
     if (r.note) html += '<div class="item-note">' + esc(r.note) + '</div>';
     html += logHTML(r);
-    var verb = r.type === "game" && r.direction === "dropoff" ? "Dropped off" : "Picked up";
+    var verb = settings.driver + " picked up";
     html += '<div class="pick-row"><div class="stepper" data-stepper>' +
       '<button type="button" data-step="-1" aria-label="One fewer">−</button>' +
       '<input type="number" inputmode="numeric" min="1" max="' + left + '" value="' + value + '" aria-label="People just taken">' +
@@ -186,20 +180,8 @@
     return html + "</li>";
   }
 
-  function listRequests() {
-    return requests.filter(function (r) {
-      if (r.type !== settings.driverList) return false;
-      return r.type !== "game" || r.event === settings.currentEvent;
-    });
-  }
-
   function renderDriver() {
-    els.driverId.value = settings.driver;
-    var isGame = settings.driverList === "game";
-    els.gamePanel.hidden = !isGame;
-    els.listTitle.textContent = isGame ? "Open game requests" : "Open H2B requests";
-
-    var all = listRequests();
+    var all = h2bRequests();
     var open = all.filter(function (r) { return !L.isDone(r); })
       .sort(function (a, b) { return a.createdAt - b.createdAt; });
     var done = all.filter(L.isDone).sort(function (a, b) { return b.createdAt - a.createdAt; });
@@ -219,22 +201,53 @@
         esc(title(r)) + '</div><div class="item-meta">' + esc(meta(r)) + '</div>' + logHTML(r) + '</li>';
     }).join("") : '<li class="empty">None yet.</li>';
 
-    // The headcount panel is always kept current, even while a save is running.
-    if (isGame) renderGame();
+    renderStadium();
   }
 
-  // One shared number for every driver, worked out from the shared requests.
-  function renderGame() {
-    fillSelect(els.currentEvent, EVENTS, settings.currentEvent);
-    var t = L.gameTotals(requests, settings.currentEvent);
-    els.dropTotal.textContent = t.drop;
-    els.pickTotal.textContent = t.pick;
-    els.leftTotal.textContent = t.left;
+  // The stadium count: one shared pool for every driver.
+  function renderStadium() {
+    var doc = stadiumDoc();
+    var t = L.stadiumTotals(doc);
+    els.waitingTotal.textContent = t.waiting;
+    els.broughtTotal.textContent = t.brought;
+    els.backTotal.textContent = t.back;
+
+    var allBack = t.brought > 0 && t.waiting === 0;
+    els.waitingBox.classList.toggle("all-back", allBack);
+    els.waitingLabel.textContent = allBack ? "Everyone is back. No need to wait."
+      : t.brought ? (t.waiting === 1 ? "person still waiting to come back" : "people still waiting to come back")
+      : "Nobody brought to the stadium yet";
+
+    els.driverSplit.textContent = L.DRIVERS.map(function (d) {
+      var x = t.drivers[d];
+      return d + ": brought " + x.to + ", drove back " + x.back;
+    }).join(" · ");
+
+    var log = ((doc && doc.log) || []).slice().reverse();
+    els.runCount.textContent = log.length ? log.length + (log.length === 1 ? " run" : " runs") : "";
+    els.runLog.innerHTML = log.length ? log.map(function (e, i) {
+      var what = e.dir === "back" ? "drove back " : "brought ";
+      var where = e.dir === "back" ? "" : " to the stadium";
+      var undo = i === 0 ? '<button type="button" class="link-btn" data-action="undo-run">Undo</button>' : "";
+      return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span><strong>' + esc(e.driver) + "</strong> " +
+        what + people(e.n) + where + ', ' + esc(clockTime(e.at)) + "</span>" + undo + "</li>";
+    }).join("") : '<li class="empty">No runs yet.</li>';
+    updateRunButton();
+  }
+
+  // The log button names the driver and the direction, so it is clear who is logging what.
+  function updateRunButton() {
+    if (!els.formRun) return;
+    var f = els.formRun.elements;
+    var back = f.dir.value === "back";
+    var n = parseInt(f.n.value, 10) || 0;
+    els.runBtn.textContent = settings.driver + (back ? " drove back " : " brought ") + people(n) +
+      (back ? "" : " to the stadium");
   }
 
   // ---------- Trip timer ----------
 
-  function listName(list) { return list === "game" ? "Game" : "H2B"; }
+  function listName(list) { return list === "h2b" ? "H2B" : "Stadium"; }
 
   function renderTrip() {
     var active = trips.active[settings.driver];
@@ -292,8 +305,7 @@
 
   function addRequest(input) {
     store.add(input).then(function (r) {
-      els.sent.textContent = "Sent to the " + (r.type === "h2b" ? "H2B" : "Game") + " list: " +
-        people(r.headCount) + ". Drivers can see it now.";
+      els.sent.textContent = "Sent to the H2B list: " + people(r.headCount) + ". Drivers can see it now.";
       els.sent.hidden = false;
       toast("Sent to drivers");
     }, function (e) { toast(e.message); });
@@ -316,6 +328,29 @@
       btn.disabled = false;
       renderDriver();
     });
+  }
+
+  function logRun() {
+    var f = els.formRun.elements;
+    var dir = f.dir.value === "back" ? "back" : "to";
+    var n = clampInput(f.n);
+    els.runBtn.disabled = true;
+    store.run(dir, n, settings.driver).then(function (res) {
+      if (res.queued) toast("No signal. Run saved on this phone, will sync when back online.");
+      else if (res.n < res.wanted) toast("Only " + res.n + " were waiting. Logged " + res.n + ". Everyone is back.");
+      else if (dir === "back" && res.waiting === 0) toast("Logged. Everyone is back. No need to wait.");
+      else toast("Logged. " + people(res.waiting) + " still waiting.");
+    }, function (e) { toast(e.message); }).then(function () {
+      els.runBtn.disabled = false;
+      renderStadium();
+    });
+  }
+
+  function undoRun() {
+    store.undoRun().then(function (res) {
+      var e = res.removed;
+      toast("Removed: " + e.driver + (e.dir === "back" ? " drove back " : " brought ") + people(e.n));
+    }, function (e) { toast(e.message); });
   }
 
   // Two-tap reset: the first tap arms the button, a second tap within 4 seconds resets.
@@ -362,7 +397,7 @@
     return {
       mode: "broken",
       start: function (h) { h.onStatus({ mode: "broken" }); h.onData([]); },
-      add: no, take: no, reset: no
+      add: no, take: no, run: no, undoRun: no, reset: no
     };
   }
 
@@ -397,19 +432,23 @@
       viewRequest: $("#view-request"),
       viewDriver: $("#view-driver"),
       formH2b: $("#form-h2b"),
-      formGame: $("#form-game"),
+      formRun: $("#form-run"),
+      runBtn: $("#run-btn"),
+      runLog: $("#run-log"),
+      runCount: $("#run-count"),
       sent: $("#sent-note"),
-      gamePanel: $("#game-panel"),
-      listTitle: $("#list-title"),
+      stadiumView: $("#stadium-view"),
+      h2bView: $("#h2b-view"),
+      waitingBox: $("#waiting-box"),
+      waitingTotal: $("#waiting-total"),
+      waitingLabel: $("#waiting-label"),
+      broughtTotal: $("#brought-total"),
+      backTotal: $("#back-total"),
+      driverSplit: $("#driver-split"),
       listCount: $("#list-count"),
       openList: $("#open-list"),
       doneList: $("#done-list"),
       doneSummary: $("#done-summary"),
-      driverId: $("#driver-id"),
-      currentEvent: $("#current-event"),
-      leftTotal: $("#left-total"),
-      dropTotal: $("#drop-total"),
-      pickTotal: $("#pick-total"),
       syncStatus: $("#sync-status"),
       resetBtn: $("#reset-btn"),
       tripClock: $("#trip-clock"),
@@ -420,21 +459,21 @@
       toast: $("#toast")
     };
 
-    fillSelect(els.formGame.elements.event, EVENTS, settings.currentEvent);
-
     document.querySelectorAll(".view-toggle button").forEach(function (b) {
       b.addEventListener("click", function () {
         settings.view = b.dataset.view; saveSettings(); renderView(); renderDriver(); window.scrollTo(0, 0);
       });
     });
 
-    document.querySelectorAll("#view-request .type-toggle button").forEach(function (b) {
-      b.addEventListener("click", function () { settings.reqType = b.dataset.type; saveSettings(); renderView(); });
-    });
-
     document.querySelectorAll(".driver-toggle button").forEach(function (b) {
       b.addEventListener("click", function () {
         settings.driverList = b.dataset.list; saveSettings(); renderView(); renderDriver();
+      });
+    });
+
+    document.querySelectorAll(".driver-pick button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        settings.driver = b.dataset.driver; saveSettings(); renderView(); renderDriver(); renderTrip();
       });
     });
 
@@ -445,10 +484,13 @@
       var input = $("input", btn.closest("[data-stepper]"));
       input.value = (parseInt(input.value, 10) || 0) + Number(btn.dataset.step);
       rememberCounter(input, clampInput(input));
+      updateRunButton();
     });
     document.addEventListener("change", function (e) {
       if (e.target.matches("[data-stepper] input")) rememberCounter(e.target, clampInput(e.target));
+      updateRunButton();
     });
+    document.addEventListener("input", updateRunButton);
 
     els.formH2b.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -458,11 +500,13 @@
       f.note.value = "";
     });
 
-    els.formGame.addEventListener("submit", function (e) {
+    els.formRun.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (!store) return;
-      var f = els.formGame.elements;
-      addRequest({ type: "game", event: f.event.value, direction: f.direction.value, headCount: clampInput(f.headCount) });
+      if (store && !els.runBtn.disabled) logRun();
+    });
+
+    els.runLog.addEventListener("click", function (e) {
+      if (e.target.closest("[data-action='undo-run']") && store) undoRun();
     });
 
     els.openList.addEventListener("click", function (e) {
@@ -470,15 +514,7 @@
       if (btn && store) take(btn.closest("[data-id]"), btn);
     });
 
-    els.driverId.addEventListener("change", function () {
-      settings.driver = els.driverId.value; saveSettings(); renderTrip();
-    });
-
     els.tripBtn.addEventListener("click", onTripButton);
-
-    els.currentEvent.addEventListener("change", function () {
-      settings.currentEvent = els.currentEvent.value; saveSettings(); renderDriver();
-    });
 
     els.resetBtn.addEventListener("click", function () { if (store) onReset(); });
 

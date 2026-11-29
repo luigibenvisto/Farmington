@@ -291,3 +291,23 @@ ul.trip-log:empty { display: none; }
 .sync-status.broken { background: #ffe1de; color: var(--danger); }
 ul.item-log { list-style: none; padding: 0; margin: 6px 0 0; }
 ul.item-log li { margin: 2px 0; }
+
+/* Driver pick and stadium count */
+.small-head { font-size: 17px !important; margin-bottom: 8px !important; }
+.driver-pick { margin-bottom: 10px; }
+.driver-pick button { min-height: 60px; font-size: 20px; }
+.left-big.all-back { background: var(--done); }
+.left-big.all-back .left-label { color: #fff; }
+.driver-split { text-align: center; margin: 10px 0 0; font-size: 15px; }
+ul.run-log .run-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  border: 1px solid var(--line); border-left: 6px solid var(--live);
+  border-radius: 10px; padding: 10px 12px; font-size: 16px;
+}
+ul.run-log .run-row.back { border-left-color: var(--done); }
+.link-btn {
+  flex: none; background: none; border: 0; color: var(--danger); font-weight: 800;
+  font-size: 15px; text-decoration: underline; cursor: pointer; min-height: 44px; padding: 0 4px;
+}
+.done-wrap { margin-top: 14px; }
+.btn:disabled { opacity: .6; }

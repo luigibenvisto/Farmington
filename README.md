@@ -2,15 +2,22 @@
 
 A small, phone-first ride board for a country club transportation team.
 
-**DEMO with invented data. Not connected to any club system.** Drivers, events and numbers are made up (Driver A, Driver B, "Fall Classic"). The app only records head counts, never names.
+**DEMO with invented data. Not connected to any club system.** Drivers and numbers are made up (Driver A, Driver B). The app only records head counts, never names.
 
 ## What it does
 
-- **Request page** (members and workers): send an **H2B** ride or a **Game** ride with a head count. Senders do not see any list.
-- **Driver page**: switch between the **H2B** and **Game** lists. Each request has a counter and a **Picked up** button (**Dropped off** for rides to the stadium). Under each request is a log such as "Driver A took 3, 2 min ago".
-- **Game headcount**: left to pick up, dropped off and picked up. One shared number for every driver.
-- **My trip timer** (Driver page): tap **Start trip** when you leave with riders and **Trip complete** when you arrive. A live clock runs while the trip is on. Underneath you see today's trips with their times, plus the count and the average trip time. Each driver's timer is kept on their own phone, survives a reload and keeps running if the phone locks.
-- **Reset demo**: tap once, then tap again within 4 seconds. It wipes all requests and brings back the sample data on every phone, and clears the trip timer on the phone where you tapped it.
+The point is simple: on game days, know how many people were brought to the stadium and how many still have to come back. When the number reaches zero, everyone is home and nobody has to wait around for stragglers.
+
+- **Driver page** opens on **Stadium**. Pick **Driver A** or **Driver B** at the top, then log each run:
+  - **To the stadium**: how many people you brought. They join one shared pool.
+  - **Back from stadium**: how many you drove back. Either driver can bring back anyone from the pool.
+- **The big number** is how many are still waiting to come back. Under it: brought, driven back, and each driver's split. At zero it turns green and says **Everyone is back. No need to wait.** It never lets a driver log more people back than are waiting.
+- **Today's runs** lists every run with the driver and time. **Undo** removes the most recent one if someone tapped wrong.
+- **H2B rides**: workers send a ride request with a head count from the **Request** page. Drivers see the open requests on the **H2B rides** tab and tap **Driver A picked up** (or B) with how many.
+- **My trip timer**: tap **Start trip** when you leave and **Trip complete** when you arrive. Today's trips, the count and the average time show underneath. Kept per driver on each phone.
+- **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium, a few H2B requests) and clears the trip timer on that phone.
+
+Head counts only, never names.
 
 ## Two modes
 
@@ -94,7 +101,7 @@ These values are not passwords. Firebase expects them to sit in the web page. Wh
 
 > **Important:** these rules are for invented demo data only. They let anyone who has the app link read and change the demo requests, and they switch themselves off on the date in the rules (**31 December 2026** above). After that date the app shows "Sync problem" until you change the date to about a month ahead and publish again. **Before any real use, these rules must be replaced** with proper logins and access rules. Never put real member or staff information into this demo.
 
-Your Firebase setup is done. The first time someone opens the synced app, it fills the empty database with the sample requests (6 people left to pick up at the game, plus a few H2B requests).
+Your Firebase setup is done. The first time someone opens the synced app, it fills the empty database with the sample data (8 people still waiting at the stadium, plus a few H2B requests).
 
 ---
 
@@ -119,11 +126,12 @@ After any later change to the files on `main` (for example editing `firebase-con
 ## Part 3: Try the live sync
 
 1. Open the link on two phones (or a phone and a computer).
-2. On both, tap **Driver**, then **Game**. Pick **Driver A** on one and **Driver B** on the other.
+2. On one phone tap **Driver A**, on the other **Driver B**. Both show **Stadium**.
 3. Check the label under the app name says **Live sync on** on both.
-4. On phone A, tap **Picked up** on a request. Within a second or two, "left to pick up" drops on phone B, and the log shows "Driver A took ...".
-5. To test a weak signal, turn on airplane mode on one phone: the label changes to **Offline, will sync**. Log some people, turn airplane mode off, and watch the other phone catch up.
-6. Use **Reset demo** (tap twice) to start again on every phone.
+4. On phone A, log a run **To the stadium** with 6 people. Within a second or two phone B shows 6 more waiting, and the run appears in **Today's runs**.
+5. On phone B, log a run **Back from stadium**. The waiting number drops on both phones.
+6. To test a weak signal, turn on airplane mode on one phone: the label changes to **Offline, will sync**. Log a run, turn airplane mode off, and watch the other phone catch up.
+7. Use **Reset demo** (tap twice) to start again on every phone.
 
 ---
 
@@ -134,7 +142,7 @@ After any later change to the files on `main` (for example editing `firebase-con
 | `index.html` | The page layout |
 | `styles.css` | Colours and layout |
 | `app.js` | Draws the screens and handles taps |
-| `logic.js` | The shared rules (how people are counted, the sample data) |
+| `logic.js` | The shared rules (the stadium pool, H2B counting, the trip timer, the sample data) |
 | `store-local.js` | Local mode: saves in this browser only |
 | `store-firebase.js` | Synced mode: Firestore live listeners, safe counting with transactions, offline handling |
 | `firebase-config.js` | Your Firebase settings (placeholders until you fill them in) |
