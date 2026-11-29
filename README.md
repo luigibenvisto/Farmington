@@ -95,14 +95,14 @@ These values are not passwords. Firebase expects them to sit in the web page. Wh
        // DEMO ONLY: anyone with the app link can read and write the invented
        // demo requests until the date below. Everything else stays locked.
        match /farmingtonDemo/{docId} {
-         allow read, write: if request.time < timestamp.date(2026, 12, 31);
+         allow read, write: if request.time < timestamp.date(2027, 3, 31);
        }
      }
    }
    ```
 3. Click **Publish**.
 
-> **Important:** these rules are for invented demo data only. They let anyone who has the app link read and change the demo requests, and they switch themselves off on the date in the rules (**31 December 2026** above). After that date the app shows "Sync problem" until you change the date to about a month ahead and publish again. **Before any real use, these rules must be replaced** with proper logins and access rules. Never put real member or staff information into this demo.
+> **Important:** these rules are for invented demo data only. They let anyone who has the app link read and change the demo requests, and they switch themselves off on the date in the rules (**31 March 2027** above). After that date the app shows "Sync problem" until you change the date to about a month ahead and publish again. **Before any real use, these rules must be replaced** with proper logins and access rules. Never put real member or staff information into this demo.
 
 Your Firebase setup is done. The first time someone opens the synced app, it fills the empty database with the sample data (8 people still waiting at the stadium).
 
