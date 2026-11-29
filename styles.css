@@ -295,7 +295,7 @@ ul.item-log li { margin: 2px 0; }
 /* Driver pick and stadium count */
 .small-head { font-size: 17px !important; margin-bottom: 8px !important; }
 .driver-pick { margin-bottom: 10px; }
-.driver-pick button { min-height: 60px; font-size: 20px; }
+
 .left-big.all-back { background: var(--done); }
 .left-big.all-back .left-label { color: #fff; }
 .driver-split { text-align: center; margin: 10px 0 0; font-size: 15px; }
@@ -311,3 +311,11 @@ ul.run-log .run-row.back { border-left-color: var(--done); }
 }
 .done-wrap { margin-top: 14px; }
 .btn:disabled { opacity: .6; }
+
+/* One-screen run form */
+.driver-pick span { min-height: 60px; font-size: 20px; }
+.seg input:disabled + span { opacity: .4; cursor: not-allowed; }
+.stepper button:disabled { opacity: .35; cursor: not-allowed; }
+.hint { margin: 2px 0 0; }
+.hint:empty { display: none; }
+.hint.warn { color: var(--danger); font-weight: 700; }

@@ -2,13 +2,11 @@
  * Farmington App - local mode.
  *
  * Used when firebase-config.js still has its placeholder values.
- * Requests are saved in this browser only (localStorage), so two phones do
+ * Runs are saved in this browser only (localStorage), so two phones do
  * NOT see each other's changes. Two tabs on the same computer do stay in step.
  *
  * Every store (local or synced) offers the same functions:
  *   start(handlers)          begin sending the data list to the screen
- *   add(input)               save a new H2B request
- *   take(id, n, driver)      log n people picked up on an H2B request
  *   run(dir, n, driver)      log a stadium run: dir "to" or "back"
  *   undoRun()                remove the most recent stadium run
  *   reset()                  wipe everything and restore the sample data
@@ -19,9 +17,7 @@
 })(this, function (L) {
   "use strict";
 
-  var KEY = "farmingtonApp.requests.v4";
-
-  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  var KEY = "farmingtonApp.stadium.v5";
 
   // opts.storage: where to save (window.localStorage in the browser)
   // opts.window:  the browser window, to hear changes made in other tabs
@@ -70,31 +66,6 @@
         emit();
         if (opts.window) {
           opts.window.addEventListener("storage", function (e) { if (e.key === KEY) emit(); });
-        }
-      },
-
-      add: function (input) {
-        var list = read();
-        var r = L.makeRequest(input, Date.now());
-        r.id = uid();
-        list.push(r);
-        write(list);
-        emit();
-        return Promise.resolve(r);
-      },
-
-      take: function (id, n, driver) {
-        try {
-          var list = read();
-          var r = list.filter(function (x) { return x.id === id; })[0];
-          var result = L.applyTake(r, n, driver, Date.now());
-          r.taken = result.update.taken;
-          r.log = result.update.log;
-          write(list);
-          emit();
-          return Promise.resolve(result);
-        } catch (e) {
-          return Promise.reject(e);
         }
       },
 

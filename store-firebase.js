@@ -5,22 +5,20 @@
  * same Firestore collection, so a change on one phone shows on all the others
  * within a second or two.
  *
- * Offers the same functions as store-local.js: start, add, take, run,
- * undoRun and reset.
+ * Offers the same functions as store-local.js: start, run, undoRun and reset.
  *
  * How the important parts work:
  * - Live updates: onSnapshot() calls us every time anything in the collection
  *   changes, on any phone.
- * - Safe counting: take() and run() run inside a Firestore transaction. Firestore reads
- *   the latest request, we check how many are left, and the write only goes
- *   through if nobody changed the request in between. If someone did,
+ * - Safe counting: run() runs inside a Firestore transaction. Firestore reads
+ *   the latest stadium record, we check how many are waiting, and the write
+ *   only goes through if nobody changed it in between. If someone did,
  *   Firestore re-runs it with the fresh numbers. So two drivers tapping at the
- *   same moment can never log more people than are left.
+ *   same moment can never drive back more people than are waiting.
  * - Weak signal: Firestore keeps a copy of the data on the phone (offline
- *   persistence). New requests made offline are saved on the phone and sent
- *   when the connection returns. A transaction needs the server, so a "Picked
- *   up" tap made offline is kept in a small waiting list on the phone and run
- *   (still as a safe transaction) as soon as the phone is back online.
+ *   persistence). A transaction needs the server, so a run logged offline is
+ *   kept in a small waiting list on the phone and run (still as a safe
+ *   transaction) as soon as the phone is back online.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./logic.js"));
@@ -32,11 +30,11 @@
   var SDK_VERSION = "12.19.0";
   var SDK_BASE = "https://www.gstatic.com/firebasejs/" + SDK_VERSION + "/";
 
-  // Name of the Firestore collection that holds the demo requests.
+  // Name of the Firestore collection that holds the demo data.
   var COLLECTION = "farmingtonDemo";
 
-  // Where "Picked up" taps made while offline wait to be sent.
-  var QUEUE_KEY = "farmingtonApp.waitingTaps.v2";
+  // Where runs logged while offline wait to be sent.
+  var QUEUE_KEY = "farmingtonApp.waitingRuns.v3";
 
   // True when firebase-config.js has been filled in.
   function isConfigured(cfg) {
@@ -90,25 +88,12 @@
       h.onStatus({ mode: "sync", offline: !opts.isOnline() || fromCache, pending: queue.length });
     }
 
-    // Writes the sample requests with fixed ids (seed-1, seed-2 ...).
+    // Writes the sample data with its fixed id ("stadium").
     function seedBatch(batch) {
       L.seedRequests(Date.now()).forEach(function (r) {
         var data = Object.assign({}, r);
         delete data.id;
         batch.set(fs.doc(db, COLLECTION, r.id), data);
-      });
-    }
-
-    // The safe "log people" step. Runs as a Firestore transaction.
-    function runTake(id, n, driver, at) {
-      var ref = fs.doc(db, COLLECTION, id);
-      return fs.runTransaction(db, function (tx) {
-        return tx.get(ref).then(function (snap) {
-          var r = snap.exists() ? snap.data() : null;
-          var result = L.applyTake(r, n, driver, at); // throws if nobody is left
-          tx.update(ref, result.update);
-          return result;
-        });
       });
     }
 
@@ -125,9 +110,7 @@
     }
 
     function runItem(item) {
-      return item.kind === "run"
-        ? runRun(item.dir, item.n, item.driver, item.at)
-        : runTake(item.id, item.n, item.driver, item.at);
+      return runRun(item.dir, item.n, item.driver, item.at);
     }
 
     function enqueue(item) {
@@ -138,7 +121,7 @@
       return { queued: true, n: item.n };
     }
 
-    // Sends the taps that waited while offline, one at a time, oldest first.
+    // Sends the runs that waited while offline, one at a time, oldest first.
     function flush() {
       if (flushing || !queue.length || !opts.isOnline()) return Promise.resolve();
       flushing = true;
@@ -189,23 +172,6 @@
         sendStatus();
       },
 
-      add: function (input) {
-        var r = L.makeRequest(input, Date.now());
-        // Saved on the phone straight away and sent to the server when it can.
-        // We don't wait for the server, so this also works with no signal.
-        fs.setDoc(fs.doc(col), r).catch(function (e) { h.onError(e); });
-        return Promise.resolve(r);
-      },
-
-      take: function (id, n, driver) {
-        var item = { kind: "take", id: id, n: n, driver: driver };
-        if (!opts.isOnline()) return Promise.resolve(enqueue(item));
-        return runTake(id, n, driver, Date.now()).catch(function (e) {
-          if (isConnectionError(e)) return enqueue(item);
-          throw e;
-        });
-      },
-
       run: function (dir, n, driver) {
         var item = { kind: "run", dir: dir, n: n, driver: driver };
         if (!opts.isOnline()) return Promise.resolve(enqueue(item));
@@ -241,13 +207,13 @@
           seedBatch(b); // a set after a delete in the same batch wins, so seeds come back fresh
           return b.commit();
         }).then(function () {
-          queue = []; // waiting taps pointed at the old data
+          queue = []; // waiting runs belonged to the old data
           saveQueue();
           sendStatus();
         });
       },
 
-      // Only for the tests: lets them wait until waiting taps are sent.
+      // Only for the tests: lets them wait until waiting runs are sent.
       _flush: flush
     };
   }

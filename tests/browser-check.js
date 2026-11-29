@@ -87,20 +87,21 @@ async function syncedTwoPhones(browser) {
   await waitText(A, "#sync-status", "Live sync on");
   await waitText(B, "#sync-status", "Live sync on");
 
-  // Both phones open on Driver > Stadium. Phone B is Driver B.
-  await B.click(".driver-pick [data-driver='Driver B']");
+  // Both phones open on the one screen. Phone B is Driver B.
+  await B.check("#form-run input[value='Driver B']", { force: true });
   await waitText(A, "#waiting-total", "8");
   await waitText(B, "#waiting-total", "8");
   console.log("ok  both phones start with 8 still waiting at the stadium");
 
   // 1. Driver A brings 6 to the stadium -> B sees 14 waiting.
+  await A.check("#form-run input[value='to']", { force: true });
   await A.fill("#form-run input[name='n']", "6");
   await A.click("#run-btn");
   var ms = await waitText(B, "#waiting-total", "14");
   console.log("ok  Driver A brought 6; Driver B's screen showed 14 waiting after " + ms + " ms");
   await waitText(B, "#run-log", "Driver A brought 6 people to the stadium");
 
-  // 2. Both drivers drive back 14 at the same moment: one logs it, the other is told everyone is back.
+  // 2. Both drivers bring back 14 at the same moment: one logs it, the other is told everyone is back.
   for (var f of [A, B]) {
     await f.check("#form-run input[value='back']", { force: true });
     await f.fill("#form-run input[name='n']", "14");
@@ -120,7 +121,6 @@ async function syncedTwoPhones(browser) {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "two-phones-synced.png") });
 
   // 3. Phone B loses signal and logs a run; it syncs when back.
-  await A.check("#form-run input[value='to']", { force: true });
   await B.check("#form-run input[value='to']", { force: true });
   await B.evaluate(function () {
     Object.defineProperty(navigator, "onLine", { get: function () { return false; }, configurable: true });
@@ -150,8 +150,8 @@ async function syncedTwoPhones(browser) {
   var count = await page.evaluate(function () {
     return Object.keys(window.__fakeBackend.docs).length;
   });
-  assert.equal(count, 4);
-  console.log("ok  two-tap reset reseeded the sample data (4 documents) on both phones");
+  assert.equal(count, 1);
+  console.log("ok  two-tap reset reseeded the sample data on both phones");
 
   assert.deepEqual(errors, [], "no errors in the browser console");
   await page.close();
@@ -175,10 +175,10 @@ async function localMode(browser) {
   await page.click("#trip-btn");
   await waitText(page, "#trip-btn", "Start trip");
   await waitText(page, "#trip-summary", "1 trip today, avg 0:0");
-  await waitText(page, "#trip-log", "Stadium trip, done");
-  await page.click(".driver-pick [data-driver='Driver B']");
+  await waitText(page, "#trip-log", "Trip done");
+  await page.check("#form-run input[value='Driver B']", { force: true });
   await waitText(page, "#trip-summary", "No trips yet today");
-  await page.click(".driver-pick [data-driver='Driver A']");
+  await page.check("#form-run input[value='Driver A']", { force: true });
   await page.reload();
   await waitText(page, "#trip-summary", "1 trip today");
   console.log("ok  trip timer: start, live clock, complete, per driver, kept after reload");
@@ -187,8 +187,17 @@ async function localMode(browser) {
   await waitText(page, "#trip-summary", "No trips yet today");
   console.log("ok  reset demo clears the trip timer too");
   await waitText(page, "#waiting-total", "8");
+  // Going back, the count starts empty and can't go above the 8 waiting.
+  await page.check("#form-run input[value='back']", { force: true });
+  assert.equal(await page.inputValue("#form-run input[name='n']"), "");
+  await page.fill("#form-run input[name='n']", "12");
+  assert.equal(await page.inputValue("#form-run input[name='n']"), "8");
+  assert.ok(await page.isDisabled("#plus-btn"));
+  await page.check("#form-run input[value='to']", { force: true });
+  await page.fill("#form-run input[name='n']", "6");
   await page.click("#run-btn");
   await waitText(page, "#waiting-total", "14");
+  console.log("ok  return count starts empty and is capped at the people waiting");
   var width = await page.evaluate(function () { return document.documentElement.scrollWidth; });
   assert.equal(width, 390, "no sideways scrolling on a phone");
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "local-mode.png"), fullPage: true });
