@@ -87,93 +87,71 @@ async function syncedTwoPhones(browser) {
   await waitText(A, "#sync-status", "Live sync on");
   await waitText(B, "#sync-status", "Live sync on");
 
-  // Both phones: Driver view, Game list. Phone B is Driver B.
+  // Both phones open on Driver > Stadium. Phone B is Driver B.
+  await B.click(".driver-pick [data-driver='Driver B']");
+  await waitText(A, "#waiting-total", "8");
+  await waitText(B, "#waiting-total", "8");
+  console.log("ok  both phones start with 8 still waiting at the stadium");
+
+  // 1. Driver A brings 6 to the stadium -> B sees 14 waiting.
+  await A.fill("#form-run input[name='n']", "6");
+  await A.click("#run-btn");
+  var ms = await waitText(B, "#waiting-total", "14");
+  console.log("ok  Driver A brought 6; Driver B's screen showed 14 waiting after " + ms + " ms");
+  await waitText(B, "#run-log", "Driver A brought 6 people to the stadium");
+
+  // 2. Both drivers drive back 14 at the same moment: one logs it, the other is told everyone is back.
   for (var f of [A, B]) {
-    await f.click("[data-view='driver']");
-    await f.click(".driver-toggle [data-list='game']");
+    await f.check("#form-run input[value='back']", { force: true });
+    await f.fill("#form-run input[name='n']", "14");
   }
-  await B.selectOption("#driver-id", "Driver B");
-  await waitText(A, "#left-total", "6");
-  await waitText(B, "#left-total", "6");
-  console.log("ok  both phones start with 6 left to pick up");
-
-  // 1. Driver A logs 3 picked up -> B's number drops.
-  await A.click("[data-id='seed-3'] [data-action='take']");
-  var ms = await waitText(B, "#left-total", "3");
-  console.log("ok  Driver A picked up 3; Driver B's screen showed 3 left after " + ms + " ms");
-  await waitText(B, "#done-list", "Driver A took 3, just now");
-  console.log("ok  Driver B sees the log line 'Driver A took 3, just now'");
-
-  // 2. Both drivers tap "Picked up" on the last 3 at the same moment.
   await page.evaluate(function () {
-    var btns = Array.prototype.map.call(document.querySelectorAll("iframe"), function (fr) {
-      return fr.contentDocument.querySelector("[data-id='seed-2'] [data-action='take']");
+    Array.prototype.forEach.call(document.querySelectorAll("iframe"), function (fr) {
+      fr.contentDocument.querySelector("#form-run").requestSubmit();
     });
-    btns.forEach(function (b) { b.click(); });
   });
-  await waitText(A, "#left-total", "0");
-  await waitText(B, "#left-total", "0");
+  await waitText(A, "#waiting-label", "Everyone is back");
+  await waitText(B, "#waiting-label", "Everyone is back");
   await new Promise(function (r) { setTimeout(r, 200); });
-  var toasts = [await textOf(A, "#toast"), await textOf(B, "#toast")].sort();
-  assert.ok(toasts.some(function (t) { return /^3 logged/.test(t); }), "one phone logs 3: " + toasts);
-  assert.ok(toasts.some(function (t) { return /Nobody is left/.test(t); }), "the other is told nobody is left: " + toasts);
-  var picked = await textOf(A, "#pick-total");
-  assert.equal(picked, "8"); // 2 already in the sample + 3 + 3
-  console.log("ok  simultaneous taps: one phone logged 3, the other got 'Nobody is left'. Picked up = " + picked);
+  var toasts = [await textOf(A, "#toast"), await textOf(B, "#toast")];
+  assert.ok(toasts.some(function (t) { return /Everyone is already back/.test(t); }), "one phone is told everyone is back: " + toasts);
+  assert.equal(await textOf(A, "#back-total"), "20");
+  console.log("ok  simultaneous runs back: the pool stopped at 0 and back total is 20");
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "two-phones-synced.png") });
 
-  // 3. Phone B loses signal.
+  // 3. Phone B loses signal and logs a run; it syncs when back.
+  await A.check("#form-run input[value='to']", { force: true });
+  await B.check("#form-run input[value='to']", { force: true });
   await B.evaluate(function () {
     Object.defineProperty(navigator, "onLine", { get: function () { return false; }, configurable: true });
     window.__fakeClient.setOnline(false);
     window.dispatchEvent(new Event("offline"));
   });
   await waitText(B, "#sync-status", "Offline, will sync", 4000);
-  console.log("ok  phone B shows 'Offline, will sync'");
-
-  // Phone A (a member) sends a new game request while B is offline.
-  await A.click("[data-view='request']");
-  await A.click("#view-request [data-type='game']");
-  await A.check("#form-game input[value='pickup']", { force: true });
-  await A.click("#form-game button[type='submit']");
-  assert.equal(await A.isHidden("#open-list"), true, "the request page shows no list");
-  await A.click("[data-view='driver']");
-  await waitText(A, "#left-total", "6");
-  assert.equal(await textOf(B, "#left-total"), "0", "offline phone has not received it yet");
-
-  // Offline phone B logs 2 picked up on an H2B request. The tap waits on the phone.
-  await B.click(".driver-toggle [data-list='h2b']");
-  await B.click("[data-id='seed-6'] [data-stepper] [data-step='-1']"); // 3 -> 2
-  await B.click("[data-id='seed-6'] [data-action='take']");
+  await B.fill("#form-run input[name='n']", "3");
+  await B.click("#run-btn");
   await waitText(B, "#sync-status", "1 waiting");
-  console.log("ok  offline tap saved on phone B ('1 waiting')");
-
-  // Back online: B receives A's request and sends its waiting tap.
+  console.log("ok  offline run saved on phone B ('1 waiting')");
   await B.evaluate(function () {
     Object.defineProperty(navigator, "onLine", { get: function () { return true; }, configurable: true });
     window.__fakeClient.setOnline(true);
     window.dispatchEvent(new Event("online"));
   });
   await waitText(B, "#sync-status", "Live sync on");
-  await A.click(".driver-toggle [data-list='h2b']");
-  await waitText(A, "[data-id='seed-6']", "1 of 3 still to go");
-  await waitText(A, "[data-id='seed-6']", "Driver B took 2");
-  await B.click(".driver-toggle [data-list='game']");
-  await waitText(B, "#left-total", "6");
-  console.log("ok  back online: phone B synced its tap and got phone A's new request");
+  await waitText(A, "#waiting-total", "3");
+  console.log("ok  back online: phone B's run reached phone A");
 
   // 4. Two-tap reset on phone A resets both phones.
   await A.click("#reset-btn");
   await waitText(A, "#reset-btn", "Tap again to reset");
   await A.click("#reset-btn");
-  await A.click(".driver-toggle [data-list='game']");
-  await waitText(A, "#left-total", "6");
-  await waitText(B, "#pick-total", "2");
+  await waitText(A, "#waiting-total", "8");
+  await waitText(B, "#waiting-total", "8");
   var count = await page.evaluate(function () {
     return Object.keys(window.__fakeBackend.docs).length;
   });
-  assert.equal(count, 6);
-  console.log("ok  two-tap reset cleared the collection and reseeded it (6 documents) on both phones");
+  assert.equal(count, 4);
+  console.log("ok  two-tap reset reseeded the sample data (4 documents) on both phones");
 
   assert.deepEqual(errors, [], "no errors in the browser console");
   await page.close();
@@ -187,11 +165,30 @@ async function localMode(browser) {
   await page.route("**/*", serveRepo(false, hits));
   await page.goto(ORIGIN + "/index.html");
   await waitText(page, "#sync-status", "Local demo mode, not synced");
-  await page.click("[data-view='driver']");
-  await page.click(".driver-toggle [data-list='game']");
-  await waitText(page, "#left-total", "6");
-  await page.click("[data-id='seed-3'] [data-action='take']");
-  await waitText(page, "#left-total", "3");
+  await waitText(page, "#waiting-total", "8");
+  // Trip timer: start, let it run, complete; the trip shows in today's list and survives a reload.
+  await waitText(page, "#trip-summary", "No trips yet today");
+  await page.click("#trip-btn");
+  await waitText(page, "#trip-btn", "Trip complete");
+  await waitText(page, "#trip-clock", "0:02", 4000);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "trip-running.png"), fullPage: true });
+  await page.click("#trip-btn");
+  await waitText(page, "#trip-btn", "Start trip");
+  await waitText(page, "#trip-summary", "1 trip today, avg 0:0");
+  await waitText(page, "#trip-log", "Stadium trip, done");
+  await page.click(".driver-pick [data-driver='Driver B']");
+  await waitText(page, "#trip-summary", "No trips yet today");
+  await page.click(".driver-pick [data-driver='Driver A']");
+  await page.reload();
+  await waitText(page, "#trip-summary", "1 trip today");
+  console.log("ok  trip timer: start, live clock, complete, per driver, kept after reload");
+  await page.click("#reset-btn");
+  await page.click("#reset-btn");
+  await waitText(page, "#trip-summary", "No trips yet today");
+  console.log("ok  reset demo clears the trip timer too");
+  await waitText(page, "#waiting-total", "8");
+  await page.click("#run-btn");
+  await waitText(page, "#waiting-total", "14");
   var width = await page.evaluate(function () { return document.documentElement.scrollWidth; });
   assert.equal(width, 390, "no sideways scrolling on a phone");
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "local-mode.png"), fullPage: true });

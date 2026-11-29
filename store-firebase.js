@@ -5,12 +5,13 @@
  * same Firestore collection, so a change on one phone shows on all the others
  * within a second or two.
  *
- * Offers the same four functions as store-local.js: start, add, take, reset.
+ * Offers the same functions as store-local.js: start, add, take, run,
+ * undoRun and reset.
  *
  * How the important parts work:
  * - Live updates: onSnapshot() calls us every time anything in the collection
  *   changes, on any phone.
- * - Safe counting: take() runs inside a Firestore transaction. Firestore reads
+ * - Safe counting: take() and run() run inside a Firestore transaction. Firestore reads
  *   the latest request, we check how many are left, and the write only goes
  *   through if nobody changed the request in between. If someone did,
  *   Firestore re-runs it with the fresh numbers. So two drivers tapping at the
@@ -35,7 +36,7 @@
   var COLLECTION = "farmingtonDemo";
 
   // Where "Picked up" taps made while offline wait to be sent.
-  var QUEUE_KEY = "farmingtonApp.waitingTaps.v1";
+  var QUEUE_KEY = "farmingtonApp.waitingTaps.v2";
 
   // True when firebase-config.js has been filled in.
   function isConfigured(cfg) {
@@ -111,11 +112,30 @@
       });
     }
 
-    function enqueue(id, n, driver) {
-      queue.push({ id: id, n: n, driver: driver, at: Date.now() });
+    // The safe "stadium run" step. Also a transaction, on the one "stadium" record.
+    function runRun(dir, n, driver, at) {
+      var ref = fs.doc(db, COLLECTION, L.STADIUM_ID);
+      return fs.runTransaction(db, function (tx) {
+        return tx.get(ref).then(function (snap) {
+          var result = L.applyRun(snap.exists() ? snap.data() : null, dir, n, driver, at);
+          tx.set(ref, result.doc);
+          return result;
+        });
+      });
+    }
+
+    function runItem(item) {
+      return item.kind === "run"
+        ? runRun(item.dir, item.n, item.driver, item.at)
+        : runTake(item.id, item.n, item.driver, item.at);
+    }
+
+    function enqueue(item) {
+      item.at = Date.now();
+      queue.push(item);
       saveQueue();
       sendStatus();
-      return { queued: true, n: n };
+      return { queued: true, n: item.n };
     }
 
     // Sends the taps that waited while offline, one at a time, oldest first.
@@ -123,7 +143,7 @@
       if (flushing || !queue.length || !opts.isOnline()) return Promise.resolve();
       flushing = true;
       var item = queue[0];
-      return runTake(item.id, item.n, item.driver, item.at).then(function (result) {
+      return runItem(item).then(function (result) {
         queue.shift();
         if (h) {
           h.onNotice(result.n < item.n
@@ -178,10 +198,34 @@
       },
 
       take: function (id, n, driver) {
-        if (!opts.isOnline()) return Promise.resolve(enqueue(id, n, driver));
+        var item = { kind: "take", id: id, n: n, driver: driver };
+        if (!opts.isOnline()) return Promise.resolve(enqueue(item));
         return runTake(id, n, driver, Date.now()).catch(function (e) {
-          if (isConnectionError(e)) return enqueue(id, n, driver);
+          if (isConnectionError(e)) return enqueue(item);
           throw e;
+        });
+      },
+
+      run: function (dir, n, driver) {
+        var item = { kind: "run", dir: dir, n: n, driver: driver };
+        if (!opts.isOnline()) return Promise.resolve(enqueue(item));
+        return runRun(dir, n, driver, Date.now()).catch(function (e) {
+          if (isConnectionError(e)) return enqueue(item);
+          throw e;
+        });
+      },
+
+      undoRun: function () {
+        if (!opts.isOnline()) {
+          return Promise.reject(L.fail("offline", "Undo needs a connection. Try again when online."));
+        }
+        var ref = fs.doc(db, COLLECTION, L.STADIUM_ID);
+        return fs.runTransaction(db, function (tx) {
+          return tx.get(ref).then(function (snap) {
+            var result = L.applyUndoRun(snap.exists() ? snap.data() : null);
+            tx.set(ref, result.doc);
+            return result;
+          });
         });
       },
 

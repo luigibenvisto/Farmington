@@ -5,10 +5,12 @@
  * Requests are saved in this browser only (localStorage), so two phones do
  * NOT see each other's changes. Two tabs on the same computer do stay in step.
  *
- * Every store (local or synced) offers the same four functions:
- *   start(handlers)          begin sending the request list to the screen
- *   add(input)               save a new request
- *   take(id, n, driver)      log n people on a request
+ * Every store (local or synced) offers the same functions:
+ *   start(handlers)          begin sending the data list to the screen
+ *   add(input)               save a new H2B request
+ *   take(id, n, driver)      log n people picked up on an H2B request
+ *   run(dir, n, driver)      log a stadium run: dir "to" or "back"
+ *   undoRun()                remove the most recent stadium run
  *   reset()                  wipe everything and restore the sample data
  */
 (function (root, factory) {
@@ -17,7 +19,7 @@
 })(this, function (L) {
   "use strict";
 
-  var KEY = "farmingtonApp.requests.v3";
+  var KEY = "farmingtonApp.requests.v4";
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
@@ -42,6 +44,22 @@
     }
 
     function emit() { if (h) h.onData(read()); }
+
+    // Replaces one document with the result of fn(current document).
+    function change(id, fn) {
+      try {
+        var list = read();
+        var i = list.map(function (x) { return x.id; }).indexOf(id);
+        var result = fn(i >= 0 ? list[i] : null);
+        var doc = Object.assign({ id: id }, result.doc);
+        if (i >= 0) list[i] = doc; else list.push(doc);
+        write(list);
+        emit();
+        return Promise.resolve(result);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }
 
     return {
       mode: "local",
@@ -78,6 +96,14 @@
         } catch (e) {
           return Promise.reject(e);
         }
+      },
+
+      run: function (dir, n, driver) {
+        return change(L.STADIUM_ID, function (doc) { return L.applyRun(doc, dir, n, driver, Date.now()); });
+      },
+
+      undoRun: function () {
+        return change(L.STADIUM_ID, L.applyUndoRun);
       },
 
       reset: function () {
