@@ -16,13 +16,13 @@ test("tripsToday keeps only this driver's trips that ended today", function () {
   var now = new Date(2026, 10, 29, 15, 0).getTime();
   var yesterday = new Date(2026, 10, 28, 15, 0).getTime();
   var trips = [
-    { driver: "Driver A", list: "h2b", start: now - 600000, end: now - 300000 },
-    { driver: "Driver B", list: "h2b", start: now - 600000, end: now - 300000 },
-    { driver: "Driver A", list: "game", start: yesterday - 600000, end: yesterday }
+    { driver: "Driver A", start: now - 600000, end: now - 300000 },
+    { driver: "Driver B", start: now - 700000, end: now - 200000 },
+    { driver: "Driver A", start: yesterday - 600000, end: yesterday }
   ];
   var t = L.tripsToday(trips, "Driver A", now);
   assert.equal(t.length, 1);
-  assert.equal(t[0].list, "h2b");
+  assert.equal(t[0].end, now - 300000);
 });
 
 test("tripStats counts trips and averages their time", function () {

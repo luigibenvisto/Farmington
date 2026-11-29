@@ -1,7 +1,7 @@
 /*
- * Farmington App - screens.
+ * Farmington App - the screen.
  *
- * This file only draws the screens and reacts to taps. The data lives in a
+ * This file only draws the screen and reacts to taps. The data lives in a
  * "store": either the synced Firebase store (store-firebase.js) or the local
  * store (store-local.js) when firebase-config.js still has placeholders.
  * Whenever the store says the data changed, we redraw.
@@ -12,16 +12,13 @@
   "use strict";
 
   var L = window.FarmLogic;
-  var MIN = 60000;
-  var SETTINGS_KEY = "farmingtonApp.settings.v4";
+  var SETTINGS_KEY = "farmingtonApp.settings.v5";
   var TRIPS_KEY = "farmingtonApp.trips.v1";
 
-  // Per-phone choices (which screen, which driver). Not shared between phones.
+  // Per-phone choice: which driver uses this phone. Not shared between phones.
   var settings = loadSettings();
-  // The shared request list, as last sent by the store.
-  var requests = [];
-  // Numbers a driver has dialled on each request's counter, kept across redraws.
-  var counters = {};
+  // The shared data, as last sent by the store.
+  var docs = [];
   var store = null;
   var els = {};
   var resetTimer, offlineTimer, tripTick;
@@ -31,10 +28,9 @@
   // ---------- Per-phone settings ----------
 
   function loadSettings() {
-    var s = { view: "driver", driverList: "stadium", driver: "Driver A" };
+    var s = { driver: "Driver A" };
     try { Object.assign(s, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch (e) { /* defaults */ }
     if (L.DRIVERS.indexOf(s.driver) < 0) s.driver = "Driver A";
-    if (s.driverList !== "h2b") s.driverList = "stadium";
     return s;
   }
 
@@ -69,22 +65,13 @@
     return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   }
 
-  function ago(ts) {
-    var m = Math.round((Date.now() - ts) / MIN);
-    return m < 1 ? "just now" : m + " min ago";
-  }
-
   function people(n) { return n + (n === 1 ? " person" : " people"); }
 
-  function title() { return "H2B ride"; }
-
-  function meta(r) { return "Requested " + clockTime(r.createdAt); }
-
-  function h2bRequests() { return requests.filter(function (r) { return r.type === "h2b"; }); }
-
   function stadiumDoc() {
-    return requests.filter(function (r) { return r.id === L.STADIUM_ID; })[0] || null;
+    return docs.filter(function (r) { return r.id === L.STADIUM_ID; })[0] || null;
   }
+
+  function waitingNow() { return L.stadiumTotals(stadiumDoc()).waiting; }
 
   function toast(msg) {
     els.toast.textContent = msg;
@@ -93,12 +80,61 @@
     toast.t = setTimeout(function () { els.toast.classList.remove("show"); }, 3000);
   }
 
-  function clampInput(input) {
-    var min = Number(input.min), max = Number(input.max);
+  // ---------- The run form ----------
+  // The head count starts empty every time. Going back, it can never be more
+  // than the people still waiting; going to the stadium, never more than 60.
+
+  function formDir() { return els.formRun.elements.dir.value; } // "to", "back" or ""
+
+  function maxPeople() { return formDir() === "back" ? waitingNow() : L.MAX_PEOPLE; }
+
+  // Reads the typed number, keeps it between 0 and the limit, and writes it back.
+  // 0 shows as an empty box.
+  function readCount() {
+    var input = els.formRun.elements.n;
     var v = parseInt(input.value, 10);
-    if (isNaN(v)) v = min;
-    input.value = Math.min(max, Math.max(min, v));
-    return Number(input.value);
+    if (isNaN(v) || v < 1) v = 0;
+    var max = maxPeople();
+    var capped = v > max;
+    if (capped) v = max;
+    var text = v ? String(v) : "";
+    if (input.value !== text) input.value = text;
+    return { n: v, capped: capped };
+  }
+
+  function clearForm() {
+    els.formRun.elements.n.value = "";
+    els.formRun.querySelectorAll("input[name='dir']").forEach(function (r) { r.checked = false; });
+  }
+
+  function updateForm(capped) {
+    var f = els.formRun.elements;
+    var waiting = waitingNow();
+    var input = f.n;
+
+    // Nobody waiting: "Back to Farmington" can't be picked.
+    els.dirBack.disabled = waiting < 1;
+    if (waiting < 1 && els.dirBack.checked) els.dirBack.checked = false;
+
+    var dir = formDir();
+    var max = maxPeople();
+    input.max = String(max);
+    var c = readCount();
+    els.plusBtn.disabled = !dir || c.n >= max;
+
+    if (!dir) els.runHint.textContent = "Pick where you are going first.";
+    else if (dir === "back") {
+      els.runHint.textContent = (capped || c.capped)
+        ? "Only " + people(waiting) + " waiting. You can bring back up to " + waiting + "."
+        : people(waiting) + " waiting. You can bring back up to " + waiting + ".";
+    } else els.runHint.textContent = "";
+    els.runHint.classList.toggle("warn", !!(capped || c.capped));
+
+    els.runBtn.disabled = !dir || c.n < 1;
+    els.runBtn.textContent = !dir ? "Pick where you are going"
+      : c.n < 1 ? "Enter how many people"
+      : settings.driver + (dir === "back" ? " brought back " + people(c.n) + " to Farmington"
+        : " brought " + people(c.n) + " to the stadium");
   }
 
   // ---------- Status label (Local / Live / Offline) ----------
@@ -129,79 +165,10 @@
 
   // ---------- Drawing ----------
 
-  function renderView() {
-    document.querySelectorAll(".view-toggle button").forEach(function (b) {
-      b.setAttribute("aria-selected", b.dataset.view === settings.view ? "true" : "false");
-    });
-    els.viewRequest.hidden = settings.view !== "request";
-    els.viewDriver.hidden = settings.view !== "driver";
-
-    els.sent.hidden = true;
-
-    document.querySelectorAll(".driver-toggle button").forEach(function (b) {
-      b.setAttribute("aria-checked", b.dataset.list === settings.driverList ? "true" : "false");
-    });
-    document.querySelectorAll(".driver-pick button").forEach(function (b) {
-      b.setAttribute("aria-checked", b.dataset.driver === settings.driver ? "true" : "false");
-    });
-    els.stadiumView.hidden = settings.driverList !== "stadium";
-    els.h2bView.hidden = settings.driverList !== "h2b";
-    updateRunButton();
-  }
-
-  function logHTML(r) {
-    var log = (r.log || []).slice().reverse(); // newest first
-    if (!log.length) return "";
-    var shown = log.slice(0, 4).map(function (e) {
-      return "<li>" + esc(e.driver) + " took " + e.n + ", " + ago(e.at) + "</li>";
-    }).join("");
-    var more = log.length > 4 ? "<li>and " + (log.length - 4) + " earlier</li>" : "";
-    return '<ul class="item-log">' + shown + more + "</ul>";
-  }
-
-  function itemHTML(r) {
-    var left = L.remaining(r);
-    var value = Math.min(counters[r.id] || left, left);
-    var status = r.taken ? "active" : "waiting";
-    var html = '<li class="item ' + status + '" data-id="' + esc(r.id) + '">' +
-      '<div class="item-top"><div>' +
-      '<div class="item-title"><span class="count-pill">' + left + '</span>' + esc(title(r)) + '</div>' +
-      '<div class="item-meta">' + esc(meta(r)) + '</div>' +
-      '</div><span class="badge ' + status + '">' + (r.taken ? "Partly done" : "Waiting") + '</span></div>';
-    html += '<div class="item-meta left-chip">' + left + " of " + r.headCount + " still to go</div>";
-    if (r.note) html += '<div class="item-note">' + esc(r.note) + '</div>';
-    html += logHTML(r);
-    var verb = settings.driver + " picked up";
-    html += '<div class="pick-row"><div class="stepper" data-stepper>' +
-      '<button type="button" data-step="-1" aria-label="One fewer">−</button>' +
-      '<input type="number" inputmode="numeric" min="1" max="' + left + '" value="' + value + '" aria-label="People just taken">' +
-      '<button type="button" data-step="1" aria-label="One more">+</button></div>' +
-      '<button type="button" class="btn btn-start" data-action="take">' + verb + '</button></div>';
-    return html + "</li>";
-  }
-
   function renderDriver() {
-    var all = h2bRequests();
-    var open = all.filter(function (r) { return !L.isDone(r); })
-      .sort(function (a, b) { return a.createdAt - b.createdAt; });
-    var done = all.filter(L.isDone).sort(function (a, b) { return b.createdAt - a.createdAt; });
-
-    // Don't redraw the list while a "Saving..." button is showing; it redraws when the save ends.
-    var busy = els.openList.querySelector("button[data-action='take'][disabled]");
-    if (!busy) {
-      els.listCount.textContent = open.length + " open";
-      els.openList.innerHTML = store && store.mode === "broken"
-        ? '<li class="empty">Could not connect to live sync. Check the connection and reload.</li>'
-        : open.length ? open.map(itemHTML).join("") : '<li class="empty">Nothing waiting. Nice work.</li>';
-    }
-
-    els.doneSummary.textContent = done.length;
-    els.doneList.innerHTML = done.length ? done.map(function (r) {
-      return '<li class="item done"><div class="item-title"><span class="count-pill">' + r.headCount + '</span>' +
-        esc(title(r)) + '</div><div class="item-meta">' + esc(meta(r)) + '</div>' + logHTML(r) + '</li>';
-    }).join("") : '<li class="empty">None yet.</li>';
-
-    renderStadium();
+    els.formRun.querySelectorAll("input[name='driver']").forEach(function (r) {
+      r.checked = r.value === settings.driver;
+    });
   }
 
   // The stadium count: one shared pool for every driver.
@@ -215,39 +182,29 @@
     var allBack = t.brought > 0 && t.waiting === 0;
     els.waitingBox.classList.toggle("all-back", allBack);
     els.waitingLabel.textContent = allBack ? "Everyone is back. No need to wait."
-      : t.brought ? (t.waiting === 1 ? "person still waiting to come back" : "people still waiting to come back")
+      : t.brought ? (t.waiting === 1 ? "person still at the stadium" : "people still at the stadium")
       : "Nobody brought to the stadium yet";
 
     els.driverSplit.textContent = L.DRIVERS.map(function (d) {
       var x = t.drivers[d];
-      return d + ": brought " + x.to + ", drove back " + x.back;
+      return d + ": brought " + x.to + ", brought back " + x.back;
     }).join(" · ");
 
     var log = ((doc && doc.log) || []).slice().reverse();
     els.runCount.textContent = log.length ? log.length + (log.length === 1 ? " run" : " runs") : "";
-    els.runLog.innerHTML = log.length ? log.map(function (e, i) {
-      var what = e.dir === "back" ? "drove back " : "brought ";
-      var where = e.dir === "back" ? "" : " to the stadium";
-      var undo = i === 0 ? '<button type="button" class="link-btn" data-action="undo-run">Undo</button>' : "";
-      return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span><strong>' + esc(e.driver) + "</strong> " +
-        what + people(e.n) + where + ', ' + esc(clockTime(e.at)) + "</span>" + undo + "</li>";
-    }).join("") : '<li class="empty">No runs yet.</li>';
-    updateRunButton();
-  }
-
-  // The log button names the driver and the direction, so it is clear who is logging what.
-  function updateRunButton() {
-    if (!els.formRun) return;
-    var f = els.formRun.elements;
-    var back = f.dir.value === "back";
-    var n = parseInt(f.n.value, 10) || 0;
-    els.runBtn.textContent = settings.driver + (back ? " drove back " : " brought ") + people(n) +
-      (back ? "" : " to the stadium");
+    els.runLog.innerHTML = store && store.mode === "broken"
+      ? '<li class="empty">Could not connect to live sync. Check the connection and reload.</li>'
+      : log.length ? log.map(function (e, i) {
+        var what = e.dir === "back" ? " brought back " + people(e.n) + " to Farmington"
+          : " brought " + people(e.n) + " to the stadium";
+        var undo = i === 0 ? '<button type="button" class="link-btn" data-action="undo-run">Undo</button>' : "";
+        return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span><strong>' + esc(e.driver) +
+          "</strong>" + what + ", " + esc(clockTime(e.at)) + "</span>" + undo + "</li>";
+      }).join("") : '<li class="empty">No runs yet.</li>';
+    updateForm();
   }
 
   // ---------- Trip timer ----------
-
-  function listName(list) { return list === "h2b" ? "H2B" : "Stadium"; }
 
   function renderTrip() {
     var active = trips.active[settings.driver];
@@ -255,7 +212,7 @@
     clearInterval(tripTick);
     if (active) {
       els.tripClock.textContent = L.formatDuration(now - active.start);
-      els.tripSub.textContent = listName(active.list) + " trip started " + clockTime(active.start);
+      els.tripSub.textContent = settings.driver + " trip started " + clockTime(active.start);
       els.tripBtn.textContent = "Trip complete";
       els.tripBtn.className = "btn btn-complete btn-block";
       tripTick = setInterval(function () {
@@ -274,7 +231,7 @@
       ? st.count + (st.count === 1 ? " trip" : " trips") + " today, avg " + L.formatDuration(st.avgMs)
       : "No trips yet today";
     els.tripLog.innerHTML = today.slice().reverse().slice(0, 5).map(function (t) {
-      return "<li><span>" + esc(listName(t.list)) + " trip, done " + esc(clockTime(t.end)) + "</span>" +
+      return "<li><span>Trip done " + esc(clockTime(t.end)) + "</span>" +
         '<span class="done-dur">' + esc(L.formatDuration(t.end - t.start)) + "</span></li>";
     }).join("");
   }
@@ -283,12 +240,12 @@
     var d = settings.driver;
     var active = trips.active[d];
     if (active) {
-      var t = { driver: d, list: active.list, start: active.start, end: Date.now() };
+      var t = { driver: d, start: active.start, end: Date.now() };
       trips.done.push(t);
       delete trips.active[d];
       toast("Trip complete in " + L.formatDuration(t.end - t.start));
     } else {
-      trips.active[d] = { list: settings.driverList, start: Date.now() };
+      trips.active[d] = { start: Date.now() };
       toast("Trip started");
     }
     saveTrips();
@@ -296,52 +253,27 @@
   }
 
   function render() {
-    renderView();
     renderDriver();
+    renderStadium();
     renderTrip();
   }
 
   // ---------- Actions ----------
 
-  function addRequest(input) {
-    store.add(input).then(function (r) {
-      els.sent.textContent = "Sent to the H2B list: " + people(r.headCount) + ". Drivers can see it now.";
-      els.sent.hidden = false;
-      toast("Sent to drivers");
-    }, function (e) { toast(e.message); });
-  }
-
-  function take(li, btn) {
-    var id = li.dataset.id;
-    var n = parseInt($("input", li).value, 10) || 0;
-    if (n < 1) return;
-    btn.disabled = true;
-    btn.textContent = "Saving...";
-    store.take(id, n, settings.driver).then(function (res) {
-      delete counters[id];
-      if (res.queued) toast("No signal. " + n + " saved on this phone, will sync when back online.");
-      else if (res.n < res.wanted) toast("Only " + res.n + " were left. Logged " + res.n + ".");
-      else toast(res.n + " logged. " + res.left + " left on this request.");
-    }, function (e) {
-      toast(e.message);
-    }).then(function () {
-      btn.disabled = false;
-      renderDriver();
-    });
-  }
-
   function logRun() {
-    var f = els.formRun.elements;
-    var dir = f.dir.value === "back" ? "back" : "to";
-    var n = clampInput(f.n);
+    var dir = formDir();
+    var c = readCount();
+    if (!dir || c.n < 1) { updateForm(); return; }
+    var n = c.n;
     els.runBtn.disabled = true;
+    els.runBtn.textContent = "Saving...";
     store.run(dir, n, settings.driver).then(function (res) {
+      clearForm();
       if (res.queued) toast("No signal. Run saved on this phone, will sync when back online.");
       else if (res.n < res.wanted) toast("Only " + res.n + " were waiting. Logged " + res.n + ". Everyone is back.");
       else if (dir === "back" && res.waiting === 0) toast("Logged. Everyone is back. No need to wait.");
-      else toast("Logged. " + people(res.waiting) + " still waiting.");
+      else toast("Logged. " + people(res.waiting) + " still at the stadium.");
     }, function (e) { toast(e.message); }).then(function () {
-      els.runBtn.disabled = false;
       renderStadium();
     });
   }
@@ -349,7 +281,7 @@
   function undoRun() {
     store.undoRun().then(function (res) {
       var e = res.removed;
-      toast("Removed: " + e.driver + (e.dir === "back" ? " drove back " : " brought ") + people(e.n));
+      toast("Removed: " + e.driver + (e.dir === "back" ? " brought back " : " brought ") + people(e.n));
     }, function (e) { toast(e.message); });
   }
 
@@ -365,10 +297,11 @@
     disarm();
     btn.disabled = true;
     store.reset().then(function () {
-      counters = {};
+      clearForm();
       trips = { active: {}, done: [] };
       saveTrips();
       renderTrip();
+      renderStadium();
       window.scrollTo(0, 0);
       toast(store.mode === "sync" ? "Demo reset for every phone" : "Demo reset to sample data");
     }, function (e) { toast(e.message); }).then(function () { btn.disabled = false; });
@@ -397,7 +330,7 @@
     return {
       mode: "broken",
       start: function (h) { h.onStatus({ mode: "broken" }); h.onData([]); },
-      add: no, take: no, run: no, undoRun: no, reset: no
+      run: no, undoRun: no, reset: no
     };
   }
 
@@ -421,34 +354,21 @@
 
   // ---------- Wiring ----------
 
-  // Remember a driver's counter value so a live update doesn't undo it.
-  function rememberCounter(input, value) {
-    var li = input.closest("#open-list [data-id]");
-    if (li) counters[li.dataset.id] = value;
-  }
-
   function init() {
     els = {
-      viewRequest: $("#view-request"),
-      viewDriver: $("#view-driver"),
-      formH2b: $("#form-h2b"),
       formRun: $("#form-run"),
+      dirBack: $("#dir-back"),
+      plusBtn: $("#plus-btn"),
+      runHint: $("#run-hint"),
       runBtn: $("#run-btn"),
       runLog: $("#run-log"),
       runCount: $("#run-count"),
-      sent: $("#sent-note"),
-      stadiumView: $("#stadium-view"),
-      h2bView: $("#h2b-view"),
       waitingBox: $("#waiting-box"),
       waitingTotal: $("#waiting-total"),
       waitingLabel: $("#waiting-label"),
       broughtTotal: $("#brought-total"),
       backTotal: $("#back-total"),
       driverSplit: $("#driver-split"),
-      listCount: $("#list-count"),
-      openList: $("#open-list"),
-      doneList: $("#done-list"),
-      doneSummary: $("#done-summary"),
       syncStatus: $("#sync-status"),
       resetBtn: $("#reset-btn"),
       tripClock: $("#trip-clock"),
@@ -459,59 +379,45 @@
       toast: $("#toast")
     };
 
-    document.querySelectorAll(".view-toggle button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        settings.view = b.dataset.view; saveSettings(); renderView(); renderDriver(); window.scrollTo(0, 0);
+    var f = els.formRun;
+
+    // Driver A or B: remembered on this phone. A new driver starts with an empty count.
+    f.querySelectorAll("input[name='driver']").forEach(function (r) {
+      r.addEventListener("change", function () {
+        settings.driver = r.value; saveSettings();
+        f.elements.n.value = "";
+        updateForm(); renderTrip();
       });
     });
 
-    document.querySelectorAll(".driver-toggle button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        settings.driverList = b.dataset.list; saveSettings(); renderView(); renderDriver();
-      });
+    // Changing direction always empties the count, so nothing carries over.
+    f.querySelectorAll("input[name='dir']").forEach(function (r) {
+      r.addEventListener("change", function () { f.elements.n.value = ""; updateForm(); });
     });
 
-    document.querySelectorAll(".driver-pick button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        settings.driver = b.dataset.driver; saveSettings(); renderView(); renderDriver(); renderTrip();
-      });
-    });
-
-    // Steppers, including the ones inside the driver list.
-    document.addEventListener("click", function (e) {
+    // The − and + buttons.
+    f.addEventListener("click", function (e) {
       var btn = e.target.closest("[data-stepper] button[data-step]");
-      if (!btn) return;
-      var input = $("input", btn.closest("[data-stepper]"));
-      input.value = (parseInt(input.value, 10) || 0) + Number(btn.dataset.step);
-      rememberCounter(input, clampInput(input));
-      updateRunButton();
-    });
-    document.addEventListener("change", function (e) {
-      if (e.target.matches("[data-stepper] input")) rememberCounter(e.target, clampInput(e.target));
-      updateRunButton();
-    });
-    document.addEventListener("input", updateRunButton);
-
-    els.formH2b.addEventListener("submit", function (e) {
-      e.preventDefault();
-      if (!store) return;
-      var f = els.formH2b.elements;
-      addRequest({ type: "h2b", headCount: clampInput(f.headCount), note: f.note.value });
-      f.note.value = "";
+      if (!btn || btn.disabled) return;
+      var input = f.elements.n;
+      var v = (parseInt(input.value, 10) || 0) + Number(btn.dataset.step);
+      input.value = v > 0 ? v : "";
+      updateForm();
     });
 
-    els.formRun.addEventListener("submit", function (e) {
+    // Typing: capped straight away, with a note when the number was too high.
+    f.elements.n.addEventListener("input", function () {
+      var c = readCount();
+      updateForm(c.capped);
+    });
+
+    f.addEventListener("submit", function (e) {
       e.preventDefault();
       if (store && !els.runBtn.disabled) logRun();
     });
 
     els.runLog.addEventListener("click", function (e) {
       if (e.target.closest("[data-action='undo-run']") && store) undoRun();
-    });
-
-    els.openList.addEventListener("click", function (e) {
-      var btn = e.target.closest("button[data-action='take']");
-      if (btn && store) take(btn.closest("[data-id]"), btn);
     });
 
     els.tripBtn.addEventListener("click", onTripButton);
@@ -523,7 +429,9 @@
     chooseStore().then(function (s) {
       store = s;
       store.start({
-        onData: function (list) { requests = list; renderDriver(); },
+        // A change from the other driver can lower the pool; the count box
+        // is re-capped on every redraw.
+        onData: function (list) { docs = list; renderStadium(); },
         onStatus: showStatus,
         onNotice: toast,
         onError: function (e) {
@@ -535,8 +443,8 @@
       });
     });
 
-    // Keep "2 min ago" up to date, and today's trip list current past midnight.
-    setInterval(function () { renderDriver(); renderTrip(); }, 30000);
+    // Keep today's trip list current past midnight.
+    setInterval(renderTrip, 30000);
   }
 
   document.addEventListener("DOMContentLoaded", init);

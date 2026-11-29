@@ -19,9 +19,6 @@
   var STADIUM_ID = "stadium";
   var DRIVERS = ["Driver A", "Driver B"];
 
-  function remaining(r) { return Math.max(0, r.headCount - r.taken); }
-  function isDone(r) { return remaining(r) === 0; }
-
   function clampInt(v, min, max) {
     v = Math.floor(Number(v));
     if (!isFinite(v)) v = min;
@@ -30,45 +27,10 @@
 
   function cleanDriver(d) { return DRIVERS.indexOf(d) >= 0 ? d : DRIVERS[0]; }
 
-  // Builds a clean H2B ride request from the form. Only these fields are ever
-  // saved, so nothing else (like a name) can sneak into the shared database.
-  function makeRequest(input, now) {
-    return {
-      type: "h2b",
-      headCount: clampInt(input.headCount, 1, MAX_PEOPLE),
-      taken: 0,
-      log: [],
-      createdAt: now,
-      note: String(input.note || "").trim().slice(0, 80)
-    };
-  }
-
   function fail(code, message) {
     var e = new Error(message);
     e.code = code;
     return e;
-  }
-
-  // H2B rule: a driver logs `wanted` people picked up on request `r`.
-  // Never logs more than are left on the request. Returns the number actually
-  // logged and the new values to save. Throws if nobody is left.
-  // In synced mode this runs inside a Firestore transaction, so `r` is always
-  // the latest saved version, even if another driver tapped at the same moment.
-  function applyTake(r, wanted, driver, at) {
-    if (!r) throw fail("not-found", "This request no longer exists.");
-    var left = remaining(r);
-    if (left < 1) throw fail("done", "Nobody is left on this request.");
-    wanted = clampInt(wanted, 1, MAX_PEOPLE);
-    var n = Math.min(wanted, left);
-    return {
-      n: n,
-      wanted: wanted,
-      left: left - n,
-      update: {
-        taken: r.taken + n,
-        log: (r.log || []).concat([{ driver: cleanDriver(driver), n: n, at: at }])
-      }
-    };
   }
 
   // ---------- Stadium runs ----------
@@ -90,7 +52,8 @@
   }
 
   // A driver logs a run. Never takes back more people than are waiting.
-  // Like applyTake, this runs inside a transaction in synced mode.
+  // In synced mode this runs inside a Firestore transaction, so `doc` is always
+  // the latest saved version, even if the other driver tapped at the same moment.
   function applyRun(doc, dir, wanted, driver, at) {
     dir = dir === "back" ? "back" : "to";
     wanted = clampInt(wanted, 1, MAX_PEOPLE);
@@ -118,26 +81,17 @@
     return { removed: removed, doc: { type: "stadium", log: log } };
   }
 
-  // Sample data. Fixed ids ("seed-1" ..., "stadium") so two phones seeding at
-  // the same time write the same documents instead of creating duplicates.
-  // The stadium starts with 14 brought, 6 driven back, so 8 still waiting.
+  // Sample data. A fixed id ("stadium") so two phones seeding at the same
+  // time write the same record instead of creating duplicates.
+  // Starts with 14 brought, 6 driven back, so 8 still waiting.
   function seedRequests(now) {
     var ago = function (m) { return now - m * MIN; };
-    var list = [
-      { type: "h2b", headCount: 6, taken: 6, note: "Early shift crew", createdAt: ago(70),
-        log: [{ driver: "Driver B", n: 6, at: ago(60) }] },
-      { type: "h2b", headCount: 5, taken: 2, note: "", createdAt: ago(12),
-        log: [{ driver: "Driver A", n: 2, at: ago(3) }] },
-      { type: "h2b", headCount: 3, taken: 0, note: "Two bag carts", createdAt: ago(2), log: [] }
-    ];
-    list.forEach(function (r, i) { r.id = "seed-" + (i + 1); });
-    list.push({ id: STADIUM_ID, type: "stadium", log: [
+    return [{ id: STADIUM_ID, type: "stadium", log: [
       { driver: "Driver A", dir: "to", n: 8, at: ago(95) },
       { driver: "Driver B", dir: "to", n: 6, at: ago(88) },
       { driver: "Driver A", dir: "back", n: 4, at: ago(9) },
       { driver: "Driver B", dir: "back", n: 2, at: ago(4) }
-    ] });
-    return list;
+    ] }];
   }
 
   // ---------- Trip timer (kept on each driver's own phone) ----------
@@ -176,10 +130,6 @@
     stadiumTotals: stadiumTotals,
     applyRun: applyRun,
     applyUndoRun: applyUndoRun,
-    remaining: remaining,
-    isDone: isDone,
-    makeRequest: makeRequest,
-    applyTake: applyTake,
     seedRequests: seedRequests,
     fail: fail
   };
