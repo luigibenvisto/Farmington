@@ -9,7 +9,8 @@ A small, phone-first ride board for a country club transportation team.
 - **Request page** (members and workers): send an **H2B** ride or a **Game** ride with a head count. Senders do not see any list.
 - **Driver page**: switch between the **H2B** and **Game** lists. Each request has a counter and a **Picked up** button (**Dropped off** for rides to the stadium). Under each request is a log such as "Driver A took 3, 2 min ago".
 - **Game headcount**: left to pick up, dropped off and picked up. One shared number for every driver.
-- **Reset demo**: tap once, then tap again within 4 seconds. It wipes all requests and brings back the sample data on every phone.
+- **My trip timer** (Driver page): tap **Start trip** when you leave with riders and **Trip complete** when you arrive. A live clock runs while the trip is on. Underneath you see today's trips with their times, plus the count and the average trip time. Each driver's timer is kept on their own phone, survives a reload and keeps running if the phone locks.
+- **Reset demo**: tap once, then tap again within 4 seconds. It wipes all requests and brings back the sample data on every phone, and clears the trip timer on the phone where you tapped it.
 
 ## Two modes
 
@@ -82,16 +83,16 @@ These values are not passwords. Firebase expects them to sit in the web page. Wh
    service cloud.firestore {
      match /databases/{database}/documents {
        // DEMO ONLY: anyone with the app link can read and write the invented
-       // demo requests until 27 Nov 2026. Everything else stays locked.
+       // demo requests until the date below. Everything else stays locked.
        match /farmingtonDemo/{docId} {
-         allow read, write: if request.time < timestamp.date(2026, 11, 27);
+         allow read, write: if request.time < timestamp.date(2026, 12, 31);
        }
      }
    }
    ```
 3. Click **Publish**.
 
-> **Important:** these rules are for invented demo data only. They let anyone who has the app link read and change the demo requests, and they switch themselves off on **27 November 2026** (30 days after this was written). After that date the app shows "Sync problem" until you change the date and publish again. **Before any real use, these rules must be replaced** with proper logins and access rules. Never put real member or staff information into this demo.
+> **Important:** these rules are for invented demo data only. They let anyone who has the app link read and change the demo requests, and they switch themselves off on the date in the rules (**31 December 2026** above). After that date the app shows "Sync problem" until you change the date to about a month ahead and publish again. **Before any real use, these rules must be replaced** with proper logins and access rules. Never put real member or staff information into this demo.
 
 Your Firebase setup is done. The first time someone opens the synced app, it fills the empty database with the sample requests (6 people left to pick up at the game, plus a few H2B requests).
 
@@ -141,7 +142,7 @@ After any later change to the files on `main` (for example editing `firebase-con
 
 ## For developers: running the checks
 
-- `node --test tests/sync.test.js` runs the sync and counting rules against a fake in-memory Firestore (Node 18 or newer, no install).
+- `node --test tests/sync.test.js tests/trip.test.js` runs the sync, counting and trip timer rules (Node 18 or newer, no install). The sync checks use a fake in-memory Firestore.
 - `node tests/browser-check.js` runs the real page as two phones side by side in a headless browser (needs Playwright).
 
 No build step and no other dependencies. The Firebase web SDK (version 12.19.0) loads from Google's CDN at `www.gstatic.com` only in synced mode.
