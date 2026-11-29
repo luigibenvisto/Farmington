@@ -166,27 +166,6 @@ async function localMode(browser) {
   await page.goto(ORIGIN + "/index.html");
   await waitText(page, "#sync-status", "Local demo mode, not synced");
   await waitText(page, "#waiting-total", "8");
-  // Trip timer: start, let it run, complete; the trip shows in today's list and survives a reload.
-  await waitText(page, "#trip-summary", "No trips yet today");
-  await page.click("#trip-btn");
-  await waitText(page, "#trip-btn", "Trip complete");
-  await waitText(page, "#trip-clock", "0:02", 4000);
-  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "trip-running.png"), fullPage: true });
-  await page.click("#trip-btn");
-  await waitText(page, "#trip-btn", "Start trip");
-  await waitText(page, "#trip-summary", "1 trip today, avg 0:0");
-  await waitText(page, "#trip-log", "Trip done");
-  await page.check("#form-run input[value='Driver B']", { force: true });
-  await waitText(page, "#trip-summary", "No trips yet today");
-  await page.check("#form-run input[value='Driver A']", { force: true });
-  await page.reload();
-  await waitText(page, "#trip-summary", "1 trip today");
-  console.log("ok  trip timer: start, live clock, complete, per driver, kept after reload");
-  await page.click("#reset-btn");
-  await page.click("#reset-btn");
-  await waitText(page, "#trip-summary", "No trips yet today");
-  console.log("ok  reset demo clears the trip timer too");
-  await waitText(page, "#waiting-total", "8");
   // Going back, the count starts empty and can't go above the 8 waiting.
   await page.check("#form-run input[value='back']", { force: true });
   assert.equal(await page.inputValue("#form-run input[name='n']"), "");

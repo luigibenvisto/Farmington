@@ -13,7 +13,6 @@
 
   var L = window.FarmLogic;
   var SETTINGS_KEY = "farmingtonApp.settings.v5";
-  var TRIPS_KEY = "farmingtonApp.trips.v1";
 
   // Per-phone choice: which driver uses this phone. Not shared between phones.
   var settings = loadSettings();
@@ -21,9 +20,7 @@
   var docs = [];
   var store = null;
   var els = {};
-  var resetTimer, offlineTimer, tripTick;
-  // Trip timer: kept on this phone only. active is keyed by driver, done is a list of finished trips.
-  var trips = loadTrips();
+  var resetTimer, offlineTimer;
 
   // ---------- Per-phone settings ----------
 
@@ -36,19 +33,6 @@
 
   function saveSettings() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
-  }
-
-  function loadTrips() {
-    var t = { active: {}, done: [] };
-    try { Object.assign(t, JSON.parse(localStorage.getItem(TRIPS_KEY)) || {}); } catch (e) { /* defaults */ }
-    if (!t.active || typeof t.active !== "object") t.active = {};
-    if (!Array.isArray(t.done)) t.done = [];
-    return t;
-  }
-
-  function saveTrips() {
-    trips.done = trips.done.slice(-200); // keep the phone's list small
-    try { localStorage.setItem(TRIPS_KEY, JSON.stringify(trips)); } catch (e) { /* ignore */ }
   }
 
   // ---------- Helpers ----------
@@ -204,58 +188,9 @@
     updateForm();
   }
 
-  // ---------- Trip timer ----------
-
-  function renderTrip() {
-    var active = trips.active[settings.driver];
-    var now = Date.now();
-    clearInterval(tripTick);
-    if (active) {
-      els.tripClock.textContent = L.formatDuration(now - active.start);
-      els.tripSub.textContent = settings.driver + " trip started " + clockTime(active.start);
-      els.tripBtn.textContent = "Trip complete";
-      els.tripBtn.className = "btn btn-complete btn-block";
-      tripTick = setInterval(function () {
-        els.tripClock.textContent = L.formatDuration(Date.now() - active.start);
-      }, 1000);
-    } else {
-      els.tripClock.textContent = L.formatDuration(0);
-      els.tripSub.textContent = "Tap Start trip when you leave with riders.";
-      els.tripBtn.textContent = "Start trip";
-      els.tripBtn.className = "btn btn-start btn-block";
-    }
-
-    var today = L.tripsToday(trips.done, settings.driver, now);
-    var st = L.tripStats(today);
-    els.tripSummary.textContent = st.count
-      ? st.count + (st.count === 1 ? " trip" : " trips") + " today, avg " + L.formatDuration(st.avgMs)
-      : "No trips yet today";
-    els.tripLog.innerHTML = today.slice().reverse().slice(0, 5).map(function (t) {
-      return "<li><span>Trip done " + esc(clockTime(t.end)) + "</span>" +
-        '<span class="done-dur">' + esc(L.formatDuration(t.end - t.start)) + "</span></li>";
-    }).join("");
-  }
-
-  function onTripButton() {
-    var d = settings.driver;
-    var active = trips.active[d];
-    if (active) {
-      var t = { driver: d, start: active.start, end: Date.now() };
-      trips.done.push(t);
-      delete trips.active[d];
-      toast("Trip complete in " + L.formatDuration(t.end - t.start));
-    } else {
-      trips.active[d] = { start: Date.now() };
-      toast("Trip started");
-    }
-    saveTrips();
-    renderTrip();
-  }
-
   function render() {
     renderDriver();
     renderStadium();
-    renderTrip();
   }
 
   // ---------- Actions ----------
@@ -298,9 +233,6 @@
     btn.disabled = true;
     store.reset().then(function () {
       clearForm();
-      trips = { active: {}, done: [] };
-      saveTrips();
-      renderTrip();
       renderStadium();
       window.scrollTo(0, 0);
       toast(store.mode === "sync" ? "Demo reset for every phone" : "Demo reset to sample data");
@@ -371,11 +303,6 @@
       driverSplit: $("#driver-split"),
       syncStatus: $("#sync-status"),
       resetBtn: $("#reset-btn"),
-      tripClock: $("#trip-clock"),
-      tripSub: $("#trip-sub"),
-      tripBtn: $("#trip-btn"),
-      tripSummary: $("#trip-summary"),
-      tripLog: $("#trip-log"),
       toast: $("#toast")
     };
 
@@ -386,7 +313,7 @@
       r.addEventListener("change", function () {
         settings.driver = r.value; saveSettings();
         f.elements.n.value = "";
-        updateForm(); renderTrip();
+        updateForm();
       });
     });
 
@@ -420,8 +347,6 @@
       if (e.target.closest("[data-action='undo-run']") && store) undoRun();
     });
 
-    els.tripBtn.addEventListener("click", onTripButton);
-
     els.resetBtn.addEventListener("click", function () { if (store) onReset(); });
 
     render();
@@ -442,9 +367,6 @@
         }
       });
     });
-
-    // Keep today's trip list current past midnight.
-    setInterval(renderTrip, 30000);
   }
 
   document.addEventListener("DOMContentLoaded", init);

@@ -18,8 +18,7 @@ The app is one screen:
   
   People brought to the stadium join one shared pool. Either driver can bring back anyone from that pool, for example Driver A brings back 10: the 6 Driver A brought plus 4 that Driver B brought. Going back, the count can never be higher than the people still waiting: with 3 waiting, the box stops at 3 and **+** is greyed out. With nobody waiting, **Back to Farmington** can't be picked.
 - **Today's runs** lists every run with the driver and time. **Undo** removes the most recent one if someone tapped wrong.
-- **My trip timer**: tap **Start trip** when you leave and **Trip complete** when you arrive. Today's trips, the count and the average time show underneath. Kept per driver on each phone.
-- **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium) and clears the trip timer on that phone.
+- **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium).
 
 Head counts only, never names.
 
@@ -146,7 +145,7 @@ After any later change to the files on `main` (for example editing `firebase-con
 | `index.html` | The page layout |
 | `styles.css` | Colours and layout |
 | `app.js` | Draws the screens and handles taps |
-| `logic.js` | The shared rules (the stadium pool, the trip timer, the sample data) |
+| `logic.js` | The shared rules (the stadium pool and the sample data) |
 | `store-local.js` | Local mode: saves in this browser only |
 | `store-firebase.js` | Synced mode: Firestore live listeners, safe counting with transactions, offline handling |
 | `firebase-config.js` | Your Firebase settings (placeholders until you fill them in) |
@@ -154,7 +153,7 @@ After any later change to the files on `main` (for example editing `firebase-con
 
 ## For developers: running the checks
 
-- `node --test tests/sync.test.js tests/trip.test.js` runs the sync, counting and trip timer rules (Node 18 or newer, no install). The sync checks use a fake in-memory Firestore.
+- `node --test tests/sync.test.js` runs the sync and counting rules (Node 18 or newer, no install). The sync checks use a fake in-memory Firestore.
 - `node tests/browser-check.js` runs the real page as two phones side by side in a headless browser (needs Playwright).
 
 No build step and no other dependencies. The Firebase web SDK (version 12.19.0) loads from Google's CDN at `www.gstatic.com` only in synced mode.

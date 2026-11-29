@@ -94,36 +94,7 @@
     ] }];
   }
 
-  // ---------- Trip timer (kept on each driver's own phone) ----------
-
-  // 754000 ms -> "12:34", 3723000 ms -> "1:02:03".
-  function formatDuration(ms) {
-    var total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-    var h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60, sec = total % 60;
-    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
-    return h ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec);
-  }
-
-  // Finished trips for one driver that ended on the same calendar day as `now`.
-  function tripsToday(trips, driver, now) {
-    var day = new Date(now).toDateString();
-    return (trips || []).filter(function (t) {
-      return t.driver === driver && new Date(t.end).toDateString() === day;
-    });
-  }
-
-  // How many trips and the average trip time.
-  function tripStats(trips) {
-    var n = trips.length;
-    if (!n) return { count: 0, avgMs: 0 };
-    var sum = trips.reduce(function (a, t) { return a + (t.end - t.start); }, 0);
-    return { count: n, avgMs: Math.round(sum / n) };
-  }
-
   return {
-    formatDuration: formatDuration,
-    tripsToday: tripsToday,
-    tripStats: tripStats,
     MAX_PEOPLE: MAX_PEOPLE,
     STADIUM_ID: STADIUM_ID,
     DRIVERS: DRIVERS,
