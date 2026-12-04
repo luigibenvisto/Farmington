@@ -81,6 +81,30 @@
     return { removed: removed, doc: { type: "stadium", log: log } };
   }
 
+  // When the game's runs started and ended, for the top of the recap.
+  // Start: the first run to the stadium. End: the run back that brought the
+  // last people home. If people are still waiting, there is no end yet.
+  function gameTimes(doc) {
+    var log = (doc && doc.log) || [];
+    var start = null, end = null, waiting = 0;
+    log.forEach(function (e) {
+      if (e.dir === "back") {
+        waiting = Math.max(0, waiting - e.n);
+        if (waiting === 0 && start !== null) end = e.at;
+      } else {
+        if (start === null) start = e.at;
+        waiting += e.n;
+        end = null;
+      }
+    });
+    return { start: start, end: end };
+  }
+
+  // A new game: the stadium record with no runs. Used for the live test.
+  function emptyStadium() {
+    return [{ id: STADIUM_ID, type: "stadium", log: [] }];
+  }
+
   // Sample data. A fixed id ("stadium") so two phones seeding at the same
   // time write the same record instead of creating duplicates.
   // Starts with 14 brought, 6 driven back, so 8 still waiting.
@@ -101,6 +125,8 @@
     stadiumTotals: stadiumTotals,
     applyRun: applyRun,
     applyUndoRun: applyUndoRun,
+    gameTimes: gameTimes,
+    emptyStadium: emptyStadium,
     seedRequests: seedRequests,
     fail: fail
   };

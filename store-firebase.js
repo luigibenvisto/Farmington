@@ -33,6 +33,14 @@
   // Name of the Firestore collection that holds the demo data.
   var COLLECTION = "farmingtonDemo";
 
+  // Who may use the live app. One document, farmingtonAccess/people, with two
+  // lists of email addresses: "drivers" (can log runs) and "viewers" (can
+  // follow the count). Luigi edits it in the Firebase console; the app only
+  // reads it. The Firestore rules check the same lists, so the app can't be
+  // talked past them.
+  var ACCESS_COLLECTION = "farmingtonAccess";
+  var ACCESS_DOC = "people";
+
   // Where runs logged while offline wait to be sent.
   var QUEUE_KEY = "farmingtonApp.waitingRuns.v3";
 
@@ -45,13 +53,42 @@
     });
   }
 
-  // Opens Firestore with offline persistence switched on.
-  // If a browser can't keep an offline copy (some private modes), Firestore
-  // quietly falls back to memory and the app still works while online.
-  function connect(config, sdkApp, sdkFs) {
-    var app = sdkApp.initializeApp(config);
-    return sdkFs.initializeFirestore(app, {
-      localCache: sdkFs.persistentLocalCache({ tabManager: sdkFs.persistentMultipleTabManager() })
+  // Opens Firebase: the app, Firestore with offline persistence switched on,
+  // and sign-in. If a browser can't keep an offline copy (some private modes),
+  // Firestore quietly falls back to memory and the app still works online.
+  function connect(config, sdk) {
+    var app = sdk.app.initializeApp(config);
+    var db = sdk.fs.initializeFirestore(app, {
+      localCache: sdk.fs.persistentLocalCache({ tabManager: sdk.fs.persistentMultipleTabManager() })
+    });
+    return { app: app, db: db, auth: sdk.auth.getAuth(app) };
+  }
+
+  // Loads the three parts of the Firebase SDK the app uses.
+  function loadSdk() {
+    return Promise.all([
+      import(SDK_BASE + "firebase-app.js"),
+      import(SDK_BASE + "firebase-firestore.js"),
+      import(SDK_BASE + "firebase-auth.js")
+    ]).then(function (m) { return { app: m[0], fs: m[1], auth: m[2] }; });
+  }
+
+  // "driver", "viewer" or null, from the farmingtonAccess/people lists.
+  function roleFor(access, email) {
+    email = String(email || "").trim().toLowerCase();
+    if (!email || !access) return null;
+    var has = function (list) {
+      return Array.isArray(list) && list.some(function (x) { return String(x).trim().toLowerCase() === email; });
+    };
+    if (has(access.drivers)) return "driver";
+    if (has(access.viewers)) return "viewer";
+    return null;
+  }
+
+  // Reads the access lists and returns this person's role.
+  function readRole(fs, db, email) {
+    return fs.getDoc(fs.doc(db, ACCESS_COLLECTION, ACCESS_DOC)).then(function (snap) {
+      return roleFor(snap.exists() ? snap.data() : null, email);
     });
   }
 
@@ -62,7 +99,10 @@
 
   // fs:   the Firestore functions (from the CDN, or a fake one in tests)
   // db:   the database from connect()
-  // opts: { storage, isOnline(), onOnline(fn), onOffline(fn) }
+  // opts: { storage, isOnline(), onOnline(fn), onOffline(fn), live }
+  //   live: true for the real test run. A new database then starts with an
+  //   empty count instead of the invented sample data, and reset clears it.
+  //   readOnly: true for viewers. They never write, not even the first record.
   function createFirebaseStore(fs, db, opts) {
     var col = fs.collection(db, COLLECTION);
     var h = null;
@@ -70,6 +110,7 @@
     var seeded = false;
     var flushing = false;
     var queue = loadQueue();
+    var unsubscribe = null;
 
     function loadQueue() {
       try {
@@ -88,9 +129,10 @@
       h.onStatus({ mode: "sync", offline: !opts.isOnline() || fromCache, pending: queue.length });
     }
 
-    // Writes the sample data with its fixed id ("stadium").
+    // Writes the starting data with its fixed id ("stadium"): an empty count
+    // for the live test, or the invented sample data for the demo.
     function seedBatch(batch) {
-      L.seedRequests(Date.now()).forEach(function (r) {
+      (opts.live ? L.emptyStadium() : L.seedRequests(Date.now())).forEach(function (r) {
         var data = Object.assign({}, r);
         delete data.id;
         batch.set(fs.doc(db, COLLECTION, r.id), data);
@@ -150,24 +192,25 @@
 
       start: function (handlers) {
         h = handlers;
-        fs.onSnapshot(col, { includeMetadataChanges: true }, function (snap) {
+        unsubscribe = fs.onSnapshot(col, { includeMetadataChanges: true }, function (snap) {
+          if (!h) return;
           fromCache = snap.metadata.fromCache;
           var list = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
 
-          // Very first visit to an empty database: add the sample data.
-          if (!fromCache && !list.length && !seeded) {
+          // Very first visit to an empty database: add the starting data.
+          if (!fromCache && !list.length && !seeded && !opts.readOnly) {
             seeded = true;
             var b = fs.writeBatch(db);
             seedBatch(b);
-            b.commit().catch(function (e) { h.onError(e); });
+            b.commit().catch(function (e) { if (h) h.onError(e); });
           }
 
           h.onData(list);
           sendStatus();
           if (!fromCache) flush();
-        }, function (e) { h.onError(e); });
+        }, function (e) { if (h) h.onError(e); });
 
-        opts.onOnline(function () { sendStatus(); flush(); });
+        opts.onOnline(function () { if (h) { sendStatus(); flush(); } });
         opts.onOffline(sendStatus);
         sendStatus();
       },
@@ -195,7 +238,14 @@
         });
       },
 
-      // Deletes every document in the collection and writes the sample data.
+      // Stops listening, for example when someone signs out.
+      stop: function () {
+        if (unsubscribe) unsubscribe();
+        unsubscribe = null;
+        h = null;
+      },
+
+      // Deletes every document in the collection and writes the starting data.
       // One batch holds up to 500 changes, plenty for a demo.
       reset: function () {
         if (!opts.isOnline()) {
@@ -221,6 +271,11 @@
   return {
     SDK_BASE: SDK_BASE,
     COLLECTION: COLLECTION,
+    ACCESS_COLLECTION: ACCESS_COLLECTION,
+    ACCESS_DOC: ACCESS_DOC,
+    loadSdk: loadSdk,
+    roleFor: roleFor,
+    readRole: readRole,
     isConfigured: isConfigured,
     connect: connect,
     createFirebaseStore: createFirebaseStore

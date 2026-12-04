@@ -127,6 +127,14 @@
           return tick().then(function () { return snapshotFor(colRef.path); });
         },
 
+        getDoc: function (ref) {
+          return tick().then(function () {
+            var view = viewDocs();
+            var d = view[ref.path];
+            return { id: ref.id, exists: function () { return !!d; }, data: function () { return d ? clone(d.data) : undefined; } };
+          });
+        },
+
         setDoc: function (ref, data) {
           if (online) {
             return tick().then(function () { commit([{ op: "set", path: ref.path, data: data }], {}); });

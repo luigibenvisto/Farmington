@@ -22,6 +22,9 @@
 
 html { -webkit-text-size-adjust: 100%; }
 
+/* No double tap to zoom anywhere. Pinch with two fingers still zooms. */
+html, body, * { touch-action: manipulation; }
+
 body {
   margin: 0;
   background: var(--bg);
@@ -128,7 +131,7 @@ main {
 fieldset.field legend { margin-bottom: 6px; }
 .field em { font-weight: 400; color: var(--muted); font-style: normal; }
 
-select, input[type="text"], input[type="number"] {
+select, input[type="text"], input[type="number"], input[type="email"], input[type="password"] {
   width: 100%; min-height: var(--tap);
   padding: 10px 12px; border: 2px solid var(--line); border-radius: 12px;
   background: #fff;
@@ -308,3 +311,22 @@ ul.run-log .run-row.back { border-left-color: var(--done); }
 .hint { margin: 2px 0 0; }
 .hint:empty { display: none; }
 .hint.warn { color: var(--danger); font-weight: 700; }
+
+/* Start and end time of the game's runs */
+.game-times { margin: 12px 0 0; text-align: center; font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; }
+.game-times[hidden] { display: none; }
+
+/* Live test: sign in, who is signed in, and what viewers can't do */
+.user-bar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--line);
+  font-size: 15px; color: var(--muted); overflow-wrap: anywhere;
+}
+.user-bar[hidden], .login[hidden] { display: none; }
+.login form { display: grid; gap: 12px; margin-bottom: 8px; }
+.login .field { display: grid; gap: 4px; }
+.login input { width: 100%; min-height: var(--tap); font-size: 17px; }
+.role-viewer #log-card,
+.role-viewer #reset-btn,
+.role-viewer [data-action="undo-run"] { display: none; }
+.mode-live .about details { display: none; }

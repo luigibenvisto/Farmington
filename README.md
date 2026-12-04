@@ -1,4 +1,4 @@
-# Farmington App (demo)
+# Farmington App
 
 A small, phone-first ride board for a country club transportation team.
 
@@ -10,7 +10,7 @@ The point is simple: on game days, know how many people were brought to the stad
 
 The app is one screen:
 
-- **The big number** at the top is how many people are still at the stadium waiting to come back. Under it: how many were brought, how many were brought back, and each driver's split. At zero it turns green and says **Everyone is back. No need to wait.**
+- **The big number** at the top is how many people are still at the stadium waiting to come back. Under it: when the runs **Started** (the first run to the stadium) and **Ended** (the run that brought the last people back, or **Not ended yet**), then how many were brought, how many were brought back, and each driver's split. At zero it turns green and says **Everyone is back. No need to wait.**
 - **Log a run** in three steps:
   1. **Who is driving?** Pick **Driver A** or **Driver B**. The phone remembers it.
   2. **Where to?** **To the stadium** or **Back to Farmington**.
@@ -18,7 +18,8 @@ The app is one screen:
   
   People brought to the stadium join one shared pool. Either driver can bring back anyone from that pool, for example Driver A brings back 10: the 6 Driver A brought plus 4 that Driver B brought. Going back, the count can never be higher than the people still waiting: with 3 waiting, the box stops at 3 and **+** is greyed out. With nobody waiting, **Back to Farmington** can't be picked.
 - **Today's runs** lists every run with the driver and time. **Undo** removes the most recent one if someone tapped wrong.
-- **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium).
+- **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium). In the live test this button is **Start a new game (clear the count)** and clears the count to zero.
+- Double tap does not zoom. Pinch with two fingers still does.
 
 Head counts only, never names.
 
@@ -27,7 +28,7 @@ Head counts only, never names.
 | Mode | When | What happens |
 |---|---|---|
 | **Local demo mode, not synced** | `firebase-config.js` still has the `PASTE_...` placeholders | Each phone keeps its own data. Phones do not see each other. |
-| **Live sync on** | You pasted your Firebase values into `firebase-config.js` | Every phone sees the same count. A tap on one phone shows on the others within a second or two. |
+| **Live test** | You pasted your Firebase values into `firebase-config.js` | Everyone signs in first. Every phone sees the same count, and a tap on one phone shows on the others within a second or two. The count starts at zero, with no sample data. **Drivers** log runs. **Viewers** (for example the transportation managers) follow the count, the times and the runs, but can't change anything. |
 
 A small label under the app name shows which mode you are in. When a synced phone loses signal it shows **Offline, will sync**. Anything done offline is kept on the phone and sent when the signal returns.
 
@@ -85,26 +86,57 @@ These values are not passwords. Firebase expects them to sit in the web page. Wh
 5. **Location**: pick one near the club, for example `nam5 (United States)`. You can't change this later, but any choice works for a demo. Click **Next**.
 6. Choose **Start in production mode**. Click **Create**. Wait a few seconds until the empty database appears.
 
-### 5. Paste the demo security rules
+### 5. Turn on sign-in and add the accounts
+1. In the left menu, open **Build** (or **Security**) and click **Authentication**, then **Get started**.
+2. Under **Sign-in method**, click **Email/Password**, switch on the first toggle (**Email/Password**), leave **Email link** off, and click **Save**.
+3. Open the **Users** tab and click **Add user** once for each person: their email and a starting password. Add yourself, each driver, and anyone who should follow the count. Tell each person their password. They can set their own later with **Forgot password?** on the sign-in screen.
+4. Recommended: open the **Settings** tab, then **User actions**, untick **Enable create (sign-up)** and save. Then only you can add accounts.
+
+### 6. Say who is a driver and who only follows the count
+1. Back in **Firestore Database**, open the **Data** tab and click **Start collection**.
+2. **Collection ID**: `farmingtonAccess`. Click **Next**.
+3. **Document ID**: `people`.
+4. Add a field: name `drivers`, type **array**. Add one **string** item per driver email, including your own.
+5. Add a second field: name `viewers`, type **array**. Add one **string** item per email that should only follow the count.
+6. Click **Save**.
+
+To give someone access later, add their account in step 5 and their email to one of these two lists. To take it away, remove the email from the list. Emails here must match the accounts exactly (capital letters don't matter).
+
+### 7. Paste the security rules
 1. Still in Firestore, click the **Rules** tab at the top.
 2. Delete everything in the box and paste this:
    ```
    rules_version = '2';
    service cloud.firestore {
      match /databases/{database}/documents {
-       // DEMO ONLY: anyone with the app link can read and write the invented
-       // demo requests until the date below. Everything else stays locked.
+       function people() {
+         return get(/databases/$(database)/documents/farmingtonAccess/people).data;
+       }
+       function isDriver() {
+         return request.auth != null && request.auth.token.email.lower() in people().drivers;
+       }
+       function isViewer() {
+         return request.auth != null && request.auth.token.email.lower() in people().viewers;
+       }
+
+       // The access list: people on it can read it. Change it only in the console.
+       match /farmingtonAccess/people {
+         allow read: if isDriver() || isViewer();
+       }
+
+       // The ride board: drivers change it, viewers follow it.
        match /farmingtonDemo/{docId} {
-         allow read, write: if request.time < timestamp.date(2027, 3, 31);
+         allow read: if isDriver() || isViewer();
+         allow write: if isDriver();
        }
      }
    }
    ```
 3. Click **Publish**.
 
-> **Important:** these rules are for invented demo data only. They let anyone who has the app link read and change the demo requests, and they switch themselves off on the date in the rules (**31 March 2027** above). After that date the app shows "Sync problem" until you change the date to about a month ahead and publish again. **Before any real use, these rules must be replaced** with proper logins and access rules. Never put real member or staff information into this demo.
+> **Important:** type every email in the two lists in **lower case**, because the rules compare lower case. Only signed-in people on the lists can see or change anything. The app records head counts only, never names of passengers.
 
-Your Firebase setup is done. The first time someone opens the synced app, it fills the empty database with the sample data (8 people still waiting at the stadium).
+Your Firebase setup is done. The first time a driver signs in, the app creates an empty count.
 
 ---
 
@@ -126,15 +158,16 @@ After any later change to the files on `main` (for example editing `firebase-con
 
 ---
 
-## Part 3: Try the live sync
+## Part 3: Try the live test
 
-1. Open the link on two phones (or a phone and a computer).
+1. Open the link on two phones (or a phone and a computer) and sign in with two driver accounts.
 2. On one phone pick **Driver A**, on the other **Driver B**.
 3. Check the label under the app name says **Live sync on** on both.
-4. On phone A, log a run **To the stadium** with 6 people. Within a second or two phone B shows 6 more waiting, and the run appears in **Today's runs**.
-5. On phone B, log a run **Back to Farmington**. The waiting number drops on both phones.
-6. To test a weak signal, turn on airplane mode on one phone: the label changes to **Offline, will sync**. Log a run, turn airplane mode off, and watch the other phone catch up.
-7. Use **Reset demo** (tap twice) to start again on every phone.
+4. On phone A, log a run **To the stadium** with 6 people. Within a second or two phone B shows 6 waiting, **Started** shows the time, and the run appears in **Today's runs**.
+5. On phone B, log a run **Back to Farmington** with 6. The number drops to zero on both phones and **Ended** shows the time.
+6. Sign in on a third device with a viewer account. It shows the same count and times, without the **Log a run** form.
+7. To test a weak signal, turn on airplane mode on one driver phone: the label changes to **Offline, will sync**. Log a run, turn airplane mode off, and watch the other phone catch up.
+8. Before the real game, tap **Start a new game (clear the count)** twice so everyone starts at zero.
 
 ---
 
@@ -147,7 +180,7 @@ After any later change to the files on `main` (for example editing `firebase-con
 | `app.js` | Draws the screens and handles taps |
 | `logic.js` | The shared rules (the stadium pool and the sample data) |
 | `store-local.js` | Local mode: saves in this browser only |
-| `store-firebase.js` | Synced mode: Firestore live listeners, safe counting with transactions, offline handling |
+| `store-firebase.js` | Live test: sign-in roles, Firestore live listeners, safe counting with transactions, offline handling |
 | `firebase-config.js` | Your Firebase settings (placeholders until you fill them in) |
 | `tests/` | Automated checks for developers (not used by the app) |
 
@@ -156,4 +189,4 @@ After any later change to the files on `main` (for example editing `firebase-con
 - `node --test tests/sync.test.js` runs the sync and counting rules (Node 18 or newer, no install). The sync checks use a fake in-memory Firestore.
 - `node tests/browser-check.js` runs the real page as two phones side by side in a headless browser (needs Playwright).
 
-No build step and no other dependencies. The Firebase web SDK (version 12.19.0) loads from Google's CDN at `www.gstatic.com` only in synced mode.
+No build step and no other dependencies. The Firebase web SDK (version 12.19.0) loads from Google's CDN at `www.gstatic.com` only in the live test.

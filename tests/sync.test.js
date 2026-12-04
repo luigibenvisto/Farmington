@@ -22,7 +22,7 @@ function memoryStorage() {
 }
 
 // Makes one simulated phone: a fake Firestore client plus the real synced store.
-function phone(backend) {
+function phone(backend, extra) {
   var c = backend.client();
   var onlineFns = [], offlineFns = [];
   var p = { client: c, data: [], status: null, notices: [], errors: [] };
@@ -30,7 +30,9 @@ function phone(backend) {
     storage: memoryStorage(),
     isOnline: c.isOnline,
     onOnline: function (fn) { onlineFns.push(fn); },
-    onOffline: function (fn) { offlineFns.push(fn); }
+    onOffline: function (fn) { offlineFns.push(fn); },
+    live: extra && extra.live,
+    readOnly: extra && extra.readOnly
   });
   p.goOffline = function () { c.setOnline(false); offlineFns.forEach(function (f) { f(); }); };
   p.goOnline = function () { c.setOnline(true); onlineFns.forEach(function (f) { f(); }); };
@@ -216,4 +218,87 @@ test("local mode: seeds, logs runs, caps runs back, undoes and resets in this br
   await s.reset();
   assert.equal(data.length, 1);
   assert.equal(waiting(), 8);
+});
+
+// ---------- Live test: start and end times, sign-in roles, empty start ----------
+
+test("game times: start is the first run out, end is the run that brought the last people back", function () {
+  var t = L.gameTimes;
+  assert.deepEqual(t(null), { start: null, end: null });
+  assert.deepEqual(t({ log: [] }), { start: null, end: null });
+  var log = [
+    { dir: "to", n: 8, at: 100 }, { dir: "to", n: 6, at: 200 },
+    { dir: "back", n: 10, at: 900 }
+  ];
+  assert.deepEqual(t({ log: log }), { start: 100, end: null }, "4 still waiting: not ended");
+  log.push({ dir: "back", n: 4, at: 1000 });
+  assert.deepEqual(t({ log: log }), { start: 100, end: 1000 });
+  log.push({ dir: "to", n: 3, at: 1100 });
+  assert.deepEqual(t({ log: log }), { start: 100, end: null }, "more people out: open again");
+});
+
+test("roles: drivers and viewers come from the access lists, any letter case", function () {
+  var access = { drivers: ["Luigi@Example.com", "driver2@example.com"], viewers: ["ben@example.com"] };
+  assert.equal(FB.roleFor(access, "luigi@example.com"), "driver");
+  assert.equal(FB.roleFor(access, " BEN@example.com "), "viewer");
+  assert.equal(FB.roleFor(access, "stranger@example.com"), null);
+  assert.equal(FB.roleFor(null, "ben@example.com"), null);
+  assert.equal(FB.roleFor({ drivers: "not a list" }, "x@example.com"), null);
+});
+
+test("roles: readRole reads farmingtonAccess/people", async function () {
+  var backend = Fake.createBackend();
+  var c = backend.client();
+  await c.setDoc(c.doc(c._db, "farmingtonAccess", "people"), { drivers: ["a@example.com"], viewers: ["b@example.com"] });
+  assert.equal(await FB.readRole(c, c._db, "a@example.com"), "driver");
+  assert.equal(await FB.readRole(c, c._db, "b@example.com"), "viewer");
+  assert.equal(await FB.readRole(c, c._db, "c@example.com"), null);
+});
+
+test("live test: a new database starts at zero, and a new game clears the count", async function () {
+  var backend = Fake.createBackend();
+  var a = phone(backend, { live: true });
+  await wait(20);
+  assert.deepEqual(a.find("stadium").log, []);
+  await a.store.run("to", 5, "Driver A");
+  await wait(20);
+  assert.equal(a.waiting(), 5);
+  await a.store.reset();
+  await wait(20);
+  assert.deepEqual(a.find("stadium").log, []);
+  assert.equal(Object.keys(backend.docs).filter(function (k) { return k.indexOf("farmingtonAccess") === 0; }).length, 0);
+});
+
+test("live test: reset leaves the access list alone", async function () {
+  var backend = Fake.createBackend();
+  var a = phone(backend, { live: true });
+  await a.client.setDoc(a.client.doc(a.client._db, "farmingtonAccess", "people"), { drivers: ["a@example.com"] });
+  await wait(20);
+  await a.store.reset();
+  await wait(20);
+  assert.ok(backend.docs["farmingtonAccess/people"], "access list still there");
+});
+
+test("live test: a viewer never writes, not even the first record", async function () {
+  var backend = Fake.createBackend();
+  var v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  assert.equal(Object.keys(backend.docs).length, 0);
+  assert.equal(v.waiting(), 0);
+  var d = phone(backend, { live: true });
+  await wait(20);
+  await d.store.run("to", 7, "Driver A");
+  await wait(20);
+  assert.equal(v.waiting(), 7, "the viewer follows the count live");
+});
+
+test("sign out: stop() ends the live updates", async function () {
+  var backend = Fake.createBackend();
+  var a = phone(backend, { live: true }), b = phone(backend, { live: true });
+  await wait(20);
+  b.store.stop();
+  await a.store.run("to", 4, "Driver A");
+  await wait(20);
+  assert.equal(a.waiting(), 4);
+  assert.equal(b.waiting(), 0, "stopped phone no longer updates");
 });

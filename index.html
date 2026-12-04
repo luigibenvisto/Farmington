@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="demo-banner" role="note">DEMO with invented data. Not connected to any club system.</div>
+  <div class="demo-banner" id="demo-banner" role="note">DEMO with invented data. Not connected to any club system.</div>
 
   <header class="app-header">
     <div class="brand">
@@ -18,7 +18,37 @@
     <span class="sync-status" id="sync-status" role="status" aria-live="polite">Starting...</span>
   </header>
 
+  <!-- Shown when signed in to the live test -->
+  <div class="user-bar" id="user-bar" hidden>
+    <span id="user-who"></span>
+    <button type="button" class="link-btn" id="signout-btn">Sign out</button>
+  </div>
+
   <main>
+    <!-- Live test only: sign in first. Accounts are added by Luigi. -->
+    <section id="view-login" class="card login" hidden>
+      <h2 id="login-title">Sign in</h2>
+      <p class="muted" id="login-intro">Use the email and password you were given for the ride board.</p>
+      <form id="form-login" novalidate>
+        <label class="field"><span>Email</span>
+          <input type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required>
+        </label>
+        <label class="field"><span>Password</span>
+          <input type="password" name="password" autocomplete="current-password" required>
+        </label>
+        <p class="hint warn" id="login-msg" role="alert" aria-live="polite"></p>
+        <button type="submit" class="btn btn-start btn-block" id="login-btn">Sign in</button>
+      </form>
+      <button type="button" class="link-btn" id="forgot-btn">Forgot password?</button>
+    </section>
+
+    <!-- Live test only: signed in, but the email is not on the access list -->
+    <section id="view-noaccess" class="card login" hidden>
+      <h2>No access yet</h2>
+      <p id="noaccess-msg">This account is not on the ride board list. Ask Luigi to add your email.</p>
+      <button type="button" class="btn btn-ghost btn-block" id="noaccess-signout">Sign out</button>
+    </section>
+
     <!-- One screen: the stadium pool, then log a run -->
     <section id="view-driver" class="view">
       <div class="card stadium-panel" aria-labelledby="stadium-title">
@@ -27,6 +57,7 @@
           <div class="left-num" id="waiting-total">0</div>
           <div class="left-label" id="waiting-label">still waiting to come back</div>
         </div>
+        <p class="game-times" id="game-times" hidden></p>
         <div class="stat-row">
           <div class="stat"><div class="stat-num" id="brought-total">0</div><div class="stat-label">Brought to stadium</div></div>
           <div class="stat"><div class="stat-num" id="back-total">0</div><div class="stat-label">Brought back</div></div>
@@ -35,7 +66,7 @@
         <p class="place-inline">Pickup spot: Alderman Road and McCormick Road crossroad. <a class="place-link" href="https://www.google.com/maps/search/?api=1&amp;query=Alderman+Rd+%26+McCormick+Rd+Charlottesville+VA" target="_blank" rel="noopener">Open map</a></p>
       </div>
 
-      <div class="card">
+      <div class="card" id="log-card">
         <h2>Log a run</h2>
         <form id="form-run" class="req-form" novalidate>
           <fieldset class="field">
