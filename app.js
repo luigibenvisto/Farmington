@@ -18,10 +18,6 @@
   "use strict";
 
   var L = window.FarmLogic;
-  var SETTINGS_KEY = "farmingtonApp.settings.v5";
-
-  // Per-phone choice: which driver uses this phone. Not shared between phones.
-  var settings = loadSettings();
   // The shared data, as last sent by the store.
   var docs = [];
   var store = null;
@@ -29,19 +25,6 @@
   var resetTimer, offlineTimer;
   var live = false;      // true for the signed-in live test
   var role = "driver";   // "driver" or "viewer" (live test only)
-
-  // ---------- Per-phone settings ----------
-
-  function loadSettings() {
-    var s = { driver: "Driver A" };
-    try { Object.assign(s, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch (e) { /* defaults */ }
-    if (L.DRIVERS.indexOf(s.driver) < 0) s.driver = "Driver A";
-    return s;
-  }
-
-  function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
-  }
 
   // ---------- Helpers ----------
 
@@ -73,12 +56,12 @@
   }
 
   // ---------- The run form ----------
-  // The head count starts empty every time. Going back, it can never be more
-  // than the people still waiting; going to the stadium, never more than 60.
+  // The head count starts empty every time. One 14-passenger van, so a run is
+  // never more than 14, and going back never more than the people waiting.
 
   function formDir() { return els.formRun.elements.dir.value; } // "to", "back" or ""
 
-  function maxPeople() { return formDir() === "back" ? waitingNow() : L.MAX_PEOPLE; }
+  function maxPeople() { return formDir() === "back" ? Math.min(waitingNow(), L.MAX_PEOPLE) : L.MAX_PEOPLE; }
 
   // Reads the typed number, keeps it between 0 and the limit, and writes it back.
   // 0 shows as an empty box.
@@ -115,18 +98,20 @@
     els.plusBtn.disabled = !dir || c.n >= max;
 
     if (!dir) els.runHint.textContent = "Pick where you are going first.";
-    else if (dir === "back") {
-      els.runHint.textContent = (capped || c.capped)
-        ? "Only " + people(waiting) + " waiting. You can bring back up to " + waiting + "."
-        : people(waiting) + " waiting. You can bring back up to " + waiting + ".";
-    } else els.runHint.textContent = "";
+    else if (dir === "back" && waiting <= L.MAX_PEOPLE) {
+      els.runHint.textContent = ((capped || c.capped) ? "Only " : "") + people(waiting) +
+        " waiting. You can bring back up to " + waiting + ".";
+    } else {
+      els.runHint.textContent = (dir === "back" ? people(waiting) + " waiting. " : "") +
+        "The van takes up to " + L.MAX_PEOPLE + " people a run.";
+    }
     els.runHint.classList.toggle("warn", !!(capped || c.capped));
 
     els.runBtn.disabled = !dir || c.n < 1;
     els.runBtn.textContent = !dir ? "Pick where you are going"
       : c.n < 1 ? "Enter how many people"
-      : settings.driver + (dir === "back" ? " brought back " + people(c.n) + " to Farmington"
-        : " brought " + people(c.n) + " to the stadium");
+      : dir === "back" ? "Brought back " + people(c.n) + " to Farmington"
+        : "Brought " + people(c.n) + " to the stadium";
   }
 
   // ---------- Status label (Local / Live / Offline) ----------
@@ -157,13 +142,7 @@
 
   // ---------- Drawing ----------
 
-  function renderDriver() {
-    els.formRun.querySelectorAll("input[name='driver']").forEach(function (r) {
-      r.checked = r.value === settings.driver;
-    });
-  }
-
-  // The stadium count: one shared pool for every driver.
+  // The stadium count: one shared pool.
   function renderStadium() {
     var doc = stadiumDoc();
     var t = L.stadiumTotals(doc);
@@ -184,25 +163,19 @@
       : "Started " + clockTime(times.start) + " · " +
         (times.end !== null ? "Ended " + clockTime(times.end) : "Not ended yet");
 
-    els.driverSplit.textContent = L.DRIVERS.map(function (d) {
-      var x = t.drivers[d];
-      return d + ": brought " + x.to + ", brought back " + x.back;
-    }).join(" · ");
-
     var log = ((doc && doc.log) || []).slice().reverse();
     els.runCount.textContent = log.length ? log.length + (log.length === 1 ? " run" : " runs") : "";
     els.runLog.innerHTML = log.length ? log.map(function (e, i) {
-        var what = e.dir === "back" ? " brought back " + people(e.n) + " to Farmington"
-          : " brought " + people(e.n) + " to the stadium";
+        var what = e.dir === "back" ? "Brought back " + people(e.n) + " to Farmington"
+          : "Brought " + people(e.n) + " to the stadium";
         var undo = i === 0 ? '<button type="button" class="link-btn" data-action="undo-run">Undo</button>' : "";
-        return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span><strong>' + esc(e.driver) +
-          "</strong>" + what + ", " + esc(clockTime(e.at)) + "</span>" + undo + "</li>";
+        return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span>' + what + ", <strong>" +
+          esc(clockTime(e.at)) + "</strong></span>" + undo + "</li>";
       }).join("") : '<li class="empty">No runs yet.</li>';
     updateForm();
   }
 
   function render() {
-    renderDriver();
     renderStadium();
   }
 
@@ -215,7 +188,7 @@
     var n = c.n;
     els.runBtn.disabled = true;
     els.runBtn.textContent = "Saving...";
-    store.run(dir, n, settings.driver).then(function (res) {
+    store.run(dir, n).then(function (res) {
       clearForm();
       if (res.queued) toast("No signal. Run saved on this phone, will sync when back online.");
       else if (res.n < res.wanted) toast("Only " + res.n + " were waiting. Logged " + res.n + ". Everyone is back.");
@@ -229,7 +202,7 @@
   function undoRun() {
     store.undoRun().then(function (res) {
       var e = res.removed;
-      toast("Removed: " + e.driver + (e.dir === "back" ? " brought back " : " brought ") + people(e.n));
+      toast("Removed: " + (e.dir === "back" ? "brought back " : "brought ") + people(e.n));
     }, function (e) { toast(e.message); });
   }
 
@@ -273,7 +246,7 @@
   function startStore(s) {
     store = s;
     store.start({
-      // A change from the other driver can lower the pool; the count box
+      // A change from another phone can lower the pool; the count box
       // is re-capped on every redraw.
       onData: function (list) { docs = list; renderStadium(); },
       onStatus: showStatus,
@@ -418,7 +391,6 @@
       waitingLabel: $("#waiting-label"),
       broughtTotal: $("#brought-total"),
       backTotal: $("#back-total"),
-      driverSplit: $("#driver-split"),
       syncStatus: $("#sync-status"),
       gameTimes: $("#game-times"),
       banner: $("#demo-banner"),
@@ -439,15 +411,6 @@
     };
 
     var f = els.formRun;
-
-    // Driver A or B: remembered on this phone. A new driver starts with an empty count.
-    f.querySelectorAll("input[name='driver']").forEach(function (r) {
-      r.addEventListener("change", function () {
-        settings.driver = r.value; saveSettings();
-        f.elements.n.value = "";
-        updateForm();
-      });
-    });
 
     // Changing direction always empties the count, so nothing carries over.
     f.querySelectorAll("input[name='dir']").forEach(function (r) {

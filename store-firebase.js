@@ -13,7 +13,7 @@
  * - Safe counting: run() runs inside a Firestore transaction. Firestore reads
  *   the latest stadium record, we check how many are waiting, and the write
  *   only goes through if nobody changed it in between. If someone did,
- *   Firestore re-runs it with the fresh numbers. So two drivers tapping at the
+ *   Firestore re-runs it with the fresh numbers. So two phones tapping at the
  *   same moment can never drive back more people than are waiting.
  * - Weak signal: Firestore keeps a copy of the data on the phone (offline
  *   persistence). A transaction needs the server, so a run logged offline is
@@ -140,11 +140,11 @@
     }
 
     // The safe "stadium run" step. Also a transaction, on the one "stadium" record.
-    function runRun(dir, n, driver, at) {
+    function runRun(dir, n, at) {
       var ref = fs.doc(db, COLLECTION, L.STADIUM_ID);
       return fs.runTransaction(db, function (tx) {
         return tx.get(ref).then(function (snap) {
-          var result = L.applyRun(snap.exists() ? snap.data() : null, dir, n, driver, at);
+          var result = L.applyRun(snap.exists() ? snap.data() : null, dir, n, at);
           tx.set(ref, result.doc);
           return result;
         });
@@ -152,7 +152,7 @@
     }
 
     function runItem(item) {
-      return runRun(item.dir, item.n, item.driver, item.at);
+      return runRun(item.dir, item.n, item.at);
     }
 
     function enqueue(item) {
@@ -215,10 +215,10 @@
         sendStatus();
       },
 
-      run: function (dir, n, driver) {
-        var item = { kind: "run", dir: dir, n: n, driver: driver };
+      run: function (dir, n) {
+        var item = { kind: "run", dir: dir, n: n };
         if (!opts.isOnline()) return Promise.resolve(enqueue(item));
-        return runRun(dir, n, driver, Date.now()).catch(function (e) {
+        return runRun(dir, n, Date.now()).catch(function (e) {
           if (isConnectionError(e)) return enqueue(item);
           throw e;
         });

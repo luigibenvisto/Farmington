@@ -51,7 +51,10 @@ function phone(backend, extra) {
 async function twoPhones() {
   var backend = Fake.createBackend();
   var a = phone(backend), b = phone(backend);
-  await wait(20); // first phone sees the empty database and seeds it
+  // The first phone sees the empty database and seeds it. Wait until both
+  // phones have the record (a slow machine can take longer than a few ms).
+  for (var i = 0; i < 100 && !(a.find("stadium") && b.find("stadium")); i++) await wait(5);
+  await wait(5);
   return { backend: backend, a: a, b: b };
 }
 
@@ -65,39 +68,47 @@ test("seed data: only the stadium record, 14 brought, 6 back, 8 waiting", functi
 });
 
 test("stadium: with 3 waiting, a run back of 6 logs only 3", function () {
-  var doc = L.applyRun(null, "to", 6, "Driver A", 1).doc;
-  doc = L.applyRun(doc, "back", 3, "Driver B", 2).doc;
-  var r = L.applyRun(doc, "back", 6, "Driver A", 3);
+  var doc = L.applyRun(null, "to", 6, 1).doc;
+  doc = L.applyRun(doc, "back", 3, 2).doc;
+  var r = L.applyRun(doc, "back", 6, 3);
   assert.equal(r.n, 3);
   assert.equal(r.wanted, 6);
   assert.equal(r.waiting, 0);
   assert.equal(L.stadiumTotals(r.doc).back, 6);
 });
 
-test("stadium: people brought go into one pool; runs back by either driver take them out", function () {
+test("stadium: people brought go into one pool; runs back take them out", function () {
   var doc = null;
-  var r1 = L.applyRun(doc, "to", 6, "Driver A", 1); doc = r1.doc;
-  var r2 = L.applyRun(doc, "to", 4, "Driver B", 2); doc = r2.doc;
+  var r1 = L.applyRun(doc, "to", 6, 1); doc = r1.doc;
+  var r2 = L.applyRun(doc, "to", 4, 2); doc = r2.doc;
   assert.equal(r2.waiting, 10);
-  var r3 = L.applyRun(doc, "back", 7, "Driver B", 3); doc = r3.doc;
+  var r3 = L.applyRun(doc, "back", 7, 3); doc = r3.doc;
   assert.equal(r3.n, 7);
   assert.equal(r3.waiting, 3);
-  var r4 = L.applyRun(doc, "back", 5, "Driver A", 4); doc = r4.doc;
+  var r4 = L.applyRun(doc, "back", 5, 4); doc = r4.doc;
   assert.equal(r4.n, 3, "never drives back more than are waiting");
   assert.equal(r4.waiting, 0);
   var t = L.stadiumTotals(doc);
   assert.deepEqual([t.brought, t.back, t.waiting], [10, 10, 0]);
-  assert.deepEqual(t.drivers["Driver A"], { to: 6, back: 3 });
-  assert.deepEqual(t.drivers["Driver B"], { to: 4, back: 7 });
-  assert.throws(function () { L.applyRun(doc, "back", 1, "Driver A", 5); }, { code: "all-back" });
-  assert.equal(L.applyRun(doc, "to", 2, "Someone Else", 6).doc.log.pop().driver, "Driver A", "only Driver A or B");
+  assert.throws(function () { L.applyRun(doc, "back", 1, 5); }, { code: "all-back" });
+  assert.equal(L.applyRun(doc, "to", 2, 6).doc.log.pop().driver, "Driver");
+});
+
+test("one 14-passenger van: a run never carries more than 14", function () {
+  var r = L.applyRun(null, "to", 20, 1);
+  assert.equal(r.n, 14);
+  var doc = L.applyRun(r.doc, "to", 14, 2).doc;
+  assert.equal(L.stadiumTotals(doc).waiting, 28, "the pool can grow past 14 over several runs");
+  var back = L.applyRun(doc, "back", 30, 3);
+  assert.equal(back.n, 14);
+  assert.equal(back.waiting, 14);
 });
 
 test("stadium: undo removes the most recent run", function () {
-  var doc = L.applyRun(null, "to", 6, "Driver A", 1).doc;
-  doc = L.applyRun(doc, "back", 2, "Driver B", 2).doc;
+  var doc = L.applyRun(null, "to", 6, 1).doc;
+  doc = L.applyRun(doc, "back", 2, 2).doc;
   var u = L.applyUndoRun(doc);
-  assert.deepEqual([u.removed.driver, u.removed.dir, u.removed.n], ["Driver B", "back", 2]);
+  assert.deepEqual([u.removed.driver, u.removed.dir, u.removed.n], ["Driver", "back", 2]);
   assert.equal(L.stadiumTotals(u.doc).waiting, 6);
   assert.throws(function () { L.applyUndoRun({ log: [] }); }, { code: "empty" });
 });
@@ -118,13 +129,13 @@ test("empty database is seeded once, even when two phones open it together", asy
   assert.equal(t.b.waiting(), 8);
 });
 
-test("stadium: Driver A brings 6, Driver B's phone shows 14 waiting; B drives 10 back", async function () {
+test("stadium: phone A logs 6 out, phone B shows 14 waiting and logs 10 back", async function () {
   var t = await twoPhones();
-  var res = await t.a.store.run("to", 6, "Driver A");
+  var res = await t.a.store.run("to", 6);
   assert.equal(res.waiting, 14);
   await wait();
   assert.equal(t.b.waiting(), 14);
-  await t.b.store.run("back", 10, "Driver B");
+  await t.b.store.run("back", 10);
   await wait();
   assert.equal(t.a.waiting(), 4);
   await t.a.store.undoRun();
@@ -132,11 +143,11 @@ test("stadium: Driver A brings 6, Driver B's phone shows 14 waiting; B drives 10
   assert.equal(t.b.waiting(), 14, "undo on one phone shows on the other");
 });
 
-test("stadium: both drivers drive back the last 8 at the same moment, the pool never goes below 0", async function () {
+test("stadium: two phones log the last 8 back at the same moment, the pool never goes below 0", async function () {
   var t = await twoPhones();
   var results = await Promise.allSettled([
-    t.a.store.run("back", 8, "Driver A"),
-    t.b.store.run("back", 8, "Driver B")
+    t.a.store.run("back", 8),
+    t.b.store.run("back", 8)
   ]);
   var ok = results.filter(function (r) { return r.status === "fulfilled"; });
   var bad = results.filter(function (r) { return r.status === "rejected"; });
@@ -156,10 +167,10 @@ test("offline: a stadium run waits on the phone and syncs safely when back", asy
   t.b.goOffline();
   await wait();
   assert.equal(t.b.status.offline, true);
-  var queued = await t.b.store.run("back", 8, "Driver B");
+  var queued = await t.b.store.run("back", 8);
   assert.equal(queued.queued, true);
   assert.equal(t.b.status.pending, 1);
-  await t.a.store.run("back", 5, "Driver A");
+  await t.a.store.run("back", 5);
   t.b.goOnline();
   await wait(30);
   await t.b.store._flush();
@@ -182,7 +193,7 @@ test("offline: reset is refused with a clear message", async function () {
 
 test("reset clears everything, removes old data and reseeds, on every phone", async function () {
   var t = await twoPhones();
-  await t.a.store.run("back", 8, "Driver A");
+  await t.a.store.run("back", 8);
   // An old record left over from an earlier version of the demo.
   var c = t.backend.client();
   var db = c.initializeFirestore();
@@ -207,12 +218,12 @@ test("local mode: seeds, logs runs, caps runs back, undoes and resets in this br
   var waiting = function () { return L.stadiumTotals(data.filter(function (r) { return r.id === "stadium"; })[0]).waiting; };
   assert.equal(data.length, 1);
   assert.equal(waiting(), 8);
-  await s.run("to", 4, "Driver A");
+  await s.run("to", 4);
   assert.equal(waiting(), 12);
-  var back = await s.run("back", 20, "Driver B");
-  assert.equal(back.n, 12);
+  var back = await s.run("back", 20);
+  assert.equal(back.n, 12, "20 asked: 14 seats, 12 waiting, so 12");
   assert.equal(waiting(), 0);
-  await assert.rejects(s.run("back", 1, "Driver A"), { code: "all-back" });
+  await assert.rejects(s.run("back", 1), { code: "all-back" });
   await s.undoRun();
   assert.equal(waiting(), 12);
   await s.reset();
@@ -260,7 +271,7 @@ test("live test: a new database starts at zero, and a new game clears the count"
   var a = phone(backend, { live: true });
   await wait(20);
   assert.deepEqual(a.find("stadium").log, []);
-  await a.store.run("to", 5, "Driver A");
+  await a.store.run("to", 5);
   await wait(20);
   assert.equal(a.waiting(), 5);
   await a.store.reset();
@@ -287,7 +298,7 @@ test("live test: a viewer never writes, not even the first record", async functi
   assert.equal(v.waiting(), 0);
   var d = phone(backend, { live: true });
   await wait(20);
-  await d.store.run("to", 7, "Driver A");
+  await d.store.run("to", 7);
   await wait(20);
   assert.equal(v.waiting(), 7, "the viewer follows the count live");
 });
@@ -297,7 +308,7 @@ test("sign out: stop() ends the live updates", async function () {
   var a = phone(backend, { live: true }), b = phone(backend, { live: true });
   await wait(20);
   b.store.stop();
-  await a.store.run("to", 4, "Driver A");
+  await a.store.run("to", 4);
   await wait(20);
   assert.equal(a.waiting(), 4);
   assert.equal(b.waiting(), 0, "stopped phone no longer updates");

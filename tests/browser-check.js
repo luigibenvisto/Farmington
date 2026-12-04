@@ -87,21 +87,20 @@ async function syncedTwoPhones(browser) {
   await waitText(A, "#sync-status", "Live sync on");
   await waitText(B, "#sync-status", "Live sync on");
 
-  // Both phones open on the one screen. Phone B is Driver B.
-  await B.check("#form-run input[value='Driver B']", { force: true });
+  // Both phones open on the one screen.
   await waitText(A, "#waiting-total", "8");
   await waitText(B, "#waiting-total", "8");
   console.log("ok  both phones start with 8 still waiting at the stadium");
 
-  // 1. Driver A brings 6 to the stadium -> B sees 14 waiting.
+  // 1. Phone A logs 6 to the stadium -> phone B sees 14 waiting.
   await A.check("#form-run input[value='to']", { force: true });
   await A.fill("#form-run input[name='n']", "6");
   await A.click("#run-btn");
   var ms = await waitText(B, "#waiting-total", "14");
-  console.log("ok  Driver A brought 6; Driver B's screen showed 14 waiting after " + ms + " ms");
-  await waitText(B, "#run-log", "Driver A brought 6 people to the stadium");
+  console.log("ok  phone A logged 6; phone B showed 14 waiting after " + ms + " ms");
+  await waitText(B, "#run-log", "Brought 6 people to the stadium");
 
-  // 2. Both drivers bring back 14 at the same moment: one logs it, the other is told everyone is back.
+  // 2. Both phones log 14 back at the same moment: one logs it, the other is told everyone is back.
   for (var f of [A, B]) {
     await f.check("#form-run input[value='back']", { force: true });
     await f.fill("#form-run input[name='n']", "14");

@@ -62,7 +62,6 @@
           <div class="stat"><div class="stat-num" id="brought-total">0</div><div class="stat-label">Brought to stadium</div></div>
           <div class="stat"><div class="stat-num" id="back-total">0</div><div class="stat-label">Brought back</div></div>
         </div>
-        <p class="driver-split muted" id="driver-split"></p>
         <p class="place-inline">Pickup spot: Alderman Road and McCormick Road crossroad. <a class="place-link" href="https://www.google.com/maps/search/?api=1&amp;query=Alderman+Rd+%26+McCormick+Rd+Charlottesville+VA" target="_blank" rel="noopener">Open map</a></p>
       </div>
 
@@ -70,24 +69,17 @@
         <h2>Log a run</h2>
         <form id="form-run" class="req-form" novalidate>
           <fieldset class="field">
-            <legend>1. Who is driving?</legend>
-            <div class="seg driver-pick">
-              <label><input type="radio" name="driver" value="Driver A"><span>Driver A</span></label>
-              <label><input type="radio" name="driver" value="Driver B"><span>Driver B</span></label>
-            </div>
-          </fieldset>
-          <fieldset class="field">
-            <legend>2. Where to?</legend>
+            <legend>1. Where to?</legend>
             <div class="seg">
               <label><input type="radio" name="dir" value="to"><span>To the stadium</span></label>
               <label><input type="radio" name="dir" value="back" id="dir-back"><span>Back to Farmington</span></label>
             </div>
           </fieldset>
           <div class="field">
-            <span id="run-count-label">3. How many people?</span>
+            <span id="run-count-label">2. How many people?</span>
             <div class="stepper" data-stepper>
               <button type="button" data-step="-1" aria-label="One fewer">−</button>
-              <input type="number" name="n" inputmode="numeric" min="0" max="60" value="" placeholder="0" aria-labelledby="run-count-label" aria-describedby="run-hint">
+              <input type="number" name="n" inputmode="numeric" min="0" max="14" value="" placeholder="0" aria-labelledby="run-count-label" aria-describedby="run-hint">
               <button type="button" data-step="1" aria-label="One more" id="plus-btn">+</button>
             </div>
             <p class="hint" id="run-hint" aria-live="polite"></p>
@@ -109,8 +101,8 @@
     <section class="card about" aria-labelledby="about-title">
       <details>
         <summary><h2 id="about-title">About this demo</h2></summary>
-        <p>This is a free prototype that shows what a custom app could do for the transportation team. On game days it keeps one count: how many people were brought to the stadium and how many are still waiting to come back, so drivers know when everyone is home and nobody has to wait around. All drivers and numbers are invented. When live sync is set up, phones share this invented data through a free test database; otherwise it stays in this browser.</p>
-        <p>How to use it: pick Driver A or Driver B, pick where you are going, type how many people are in the car, then tap the button. People brought to the stadium join one pool. Either driver can bring people back from that pool, and the app never lets you bring back more than are waiting.</p>
+        <p>This is a free prototype that shows what a custom app could do for the transportation team. On game days it keeps one count: how many people were brought to the stadium and how many are still waiting to come back, so the driver knows when everyone is home and nobody has to wait around. All numbers are invented. When live sync is set up, phones share this invented data through a free test database; otherwise it stays in this browser.</p>
+        <p>How to use it: pick where you are going, type how many people are in the van (up to 14), then tap the button. People brought to the stadium join one pool, and the app never lets you bring back more than are waiting.</p>
         <p><strong>The full version adds:</strong></p>
         <ul>
           <li>Department tabs: transportation, food and beverage, events, and sport</li>

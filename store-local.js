@@ -7,7 +7,7 @@
  *
  * Every store (local or synced) offers the same functions:
  *   start(handlers)          begin sending the data list to the screen
- *   run(dir, n, driver)      log a stadium run: dir "to" or "back"
+ *   run(dir, n)              log a stadium run: dir "to" or "back"
  *   undoRun()                remove the most recent stadium run
  *   reset()                  wipe everything and restore the sample data
  */
@@ -69,8 +69,8 @@
         }
       },
 
-      run: function (dir, n, driver) {
-        return change(L.STADIUM_ID, function (doc) { return L.applyRun(doc, dir, n, driver, Date.now()); });
+      run: function (dir, n) {
+        return change(L.STADIUM_ID, function (doc) { return L.applyRun(doc, dir, n, Date.now()); });
       },
 
       undoRun: function () {

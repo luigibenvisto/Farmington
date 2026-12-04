@@ -2,7 +2,7 @@
 
 A small, phone-first ride board for a country club transportation team.
 
-**DEMO with invented data. Not connected to any club system.** Drivers and numbers are made up (Driver A, Driver B). The app only records head counts, never names.
+**DEMO with invented data. Not connected to any club system.** The numbers are made up. The app only records head counts, never names.
 
 ## What it does
 
@@ -10,14 +10,13 @@ The point is simple: on game days, know how many people were brought to the stad
 
 The app is one screen:
 
-- **The big number** at the top is how many people are still at the stadium waiting to come back. Under it: when the runs **Started** (the first run to the stadium) and **Ended** (the run that brought the last people back, or **Not ended yet**), then how many were brought, how many were brought back, and each driver's split. At zero it turns green and says **Everyone is back. No need to wait.**
-- **Log a run** in three steps:
-  1. **Who is driving?** Pick **Driver A** or **Driver B**. The phone remembers it.
-  2. **Where to?** **To the stadium** or **Back to Farmington**.
-  3. **How many people?** Type the head count or use **−** and **+**. It always starts empty.
+- **The big number** at the top is how many people are still at the stadium waiting to come back. Under it: when the runs **Started** (the first run to the stadium) and **Ended** (the run that brought the last people back, or **Not ended yet**), then how many were brought and how many were brought back. At zero it turns green and says **Everyone is back. No need to wait.**
+- **Log a run** in two steps (one driver, one 14-passenger van):
+  1. **Where to?** **To the stadium** or **Back to Farmington**.
+  2. **How many people?** Type the head count or use **−** and **+**. It always starts empty and stops at 14, the seats in the van.
   
-  People brought to the stadium join one shared pool. Either driver can bring back anyone from that pool, for example Driver A brings back 10: the 6 Driver A brought plus 4 that Driver B brought. Going back, the count can never be higher than the people still waiting: with 3 waiting, the box stops at 3 and **+** is greyed out. With nobody waiting, **Back to Farmington** can't be picked.
-- **Today's runs** lists every run with the driver and time. **Undo** removes the most recent one if someone tapped wrong.
+  People brought to the stadium join one shared pool, which can grow past 14 over several runs. Going back, the count can never be higher than the people still waiting: with 3 waiting, the box stops at 3 and **+** is greyed out. With nobody waiting, **Back to Farmington** can't be picked.
+- **Today's runs** lists every run with its time. **Undo** removes the most recent one if someone tapped wrong.
 - **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium). In the live test this button is **Start a new game (clear the count)** and clears the count to zero.
 - Double tap does not zoom. Pinch with two fingers still does.
 
@@ -160,14 +159,13 @@ After any later change to the files on `main` (for example editing `firebase-con
 
 ## Part 3: Try the live test
 
-1. Open the link on two phones (or a phone and a computer) and sign in with two driver accounts.
-2. On one phone pick **Driver A**, on the other **Driver B**.
-3. Check the label under the app name says **Live sync on** on both.
-4. On phone A, log a run **To the stadium** with 6 people. Within a second or two phone B shows 6 waiting, **Started** shows the time, and the run appears in **Today's runs**.
-5. On phone B, log a run **Back to Farmington** with 6. The number drops to zero on both phones and **Ended** shows the time.
-6. Sign in on a third device with a viewer account. It shows the same count and times, without the **Log a run** form.
-7. To test a weak signal, turn on airplane mode on one driver phone: the label changes to **Offline, will sync**. Log a run, turn airplane mode off, and watch the other phone catch up.
-8. Before the real game, tap **Start a new game (clear the count)** twice so everyone starts at zero.
+1. Open the link on two phones (or a phone and a computer) and sign in with a driver account on both.
+2. Check the label under the app name says **Live sync on** on both.
+3. On phone A, log a run **To the stadium** with 6 people. Within a second or two phone B shows 6 waiting, **Started** shows the time, and the run appears in **Today's runs**.
+4. On phone B, log a run **Back to Farmington** with 6. The number drops to zero on both phones and **Ended** shows the time.
+5. Sign in on a third device with a viewer account. It shows the same count and times, without the **Log a run** form.
+6. To test a weak signal, turn on airplane mode on one driver phone: the label changes to **Offline, will sync**. Log a run, turn airplane mode off, and watch the other phone catch up.
+7. Before the real game, tap **Start a new game (clear the count)** twice so everyone starts at zero.
 
 ---
 
