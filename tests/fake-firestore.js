@@ -55,10 +55,15 @@
       var cache = {};        // what this phone last saw from the backend
       var pending = [];      // writes made while offline
       var listeners = [];
+      // Lag mode: live updates arrive one change late, as when a phone
+      // browser holds the streaming connection back until the next request.
+      var lag = false, prevDocs = null, heldDocs = null;
+      // Lose the answer of the next transaction after it was saved.
+      var loseAnswer = false;
 
-      function viewDocs() {
+      function viewDocs(fresh) {
         // Server data when online; otherwise the cached copy plus local writes.
-        var base = online ? docs : cache;
+        var base = online ? (lag && !fresh && heldDocs ? heldDocs : docs) : cache;
         var view = {};
         Object.keys(base).forEach(function (p) { view[p] = { data: base[p].data }; });
         if (!online) pending.forEach(function (w) {
@@ -68,8 +73,8 @@
         return view;
       }
 
-      function snapshotFor(colPath) {
-        var view = viewDocs();
+      function snapshotFor(colPath, fresh) {
+        var view = viewDocs(fresh);
         var list = Object.keys(view).filter(function (p) { return p.indexOf(colPath + "/") === 0; }).sort()
           .map(function (p) {
             var id = p.slice(colPath.length + 1);
@@ -79,7 +84,7 @@
       }
 
       function deliver() {
-        listeners.forEach(function (l) { l.next(snapshotFor(l.col)); });
+        listeners.forEach(function (l) { if (!l.frozen) l.next(snapshotFor(l.col)); });
       }
 
       var api = {
@@ -98,7 +103,13 @@
           }
         },
         isOnline: function () { return online; },
-        _changed: function () { if (online) setTimeout(deliver, 0); },
+        loseNextAnswer: function () { loseAnswer = true; },
+        setLag: function (on) { lag = on; prevDocs = clone(docs); heldDocs = clone(docs); },
+        _changed: function () {
+          if (!online) return;
+          if (lag) { heldDocs = prevDocs; prevDocs = clone(docs); }
+          setTimeout(deliver, 0);
+        },
 
         // ---- The Firestore functions the app uses ----
         initializeFirestore: function () { return api._db; },
@@ -126,6 +137,15 @@
         getDocs: function (colRef) {
           return tick().then(function () { return snapshotFor(colRef.path); });
         },
+
+        getDocsFromServer: function (colRef) {
+          if (!online) return Promise.reject(err("unavailable", "offline"));
+          return tick().then(function () { return snapshotFor(colRef.path, true); });
+        },
+
+        // Test control: a live listener that stops getting updates, as a
+        // phone browser can after the phone is locked.
+        _freezeListeners: function () { listeners.forEach(function (l) { l.frozen = true; }); },
 
         getDoc: function (ref) {
           return tick().then(function () {
@@ -171,11 +191,15 @@
                 });
               },
               update: function (ref, data) { writes.push({ op: "update", path: ref.path, data: data }); },
+              delete: function (ref) { writes.push({ op: "delete", path: ref.path }); },
               set: function (ref, data) { writes.push({ op: "set", path: ref.path, data: data }); }
             };
             return Promise.resolve(fn(tx)).then(function (result) {
               return tick().then(function () {
-                if (commit(writes, reads)) return result;
+                if (commit(writes, reads)) {
+                  if (loseAnswer) { loseAnswer = false; throw err("unavailable", "Connection lost before the answer came back"); }
+                  return result;
+                }
                 if (attempt >= 5) throw err("aborted", "Transaction failed after 5 tries");
                 return run();
               });

@@ -140,6 +140,14 @@
     }
   }
 
+  // "Checked 1:23 PM": when this phone last heard from the server, so a
+  // viewer can see the count is current. Live test only.
+  function showChecked(at) {
+    if (!live) return;
+    els.checkedAt.hidden = false;
+    els.checkedAt.textContent = "Count checked " + new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
   // ---------- Drawing ----------
 
   // The stadium count: one shared pool.
@@ -239,7 +247,15 @@
       storage: window.localStorage,
       isOnline: function () { return navigator.onLine !== false; },
       onOnline: function (fn) { window.addEventListener("online", fn); },
-      onOffline: function (fn) { window.addEventListener("offline", fn); }
+      onOffline: function (fn) { window.addEventListener("offline", fn); },
+      // Phone unlocked, tab or app switched back, or page restored from the
+      // back button: listen afresh so the count is current.
+      onVisible: function (fn) {
+        document.addEventListener("visibilitychange", function () { if (!document.hidden) fn(); });
+        window.addEventListener("pageshow", function (e) { if (e.persisted) fn(); });
+        window.addEventListener("focus", fn);
+      },
+      isVisible: function () { return !document.hidden; }
     };
   }
 
@@ -248,7 +264,11 @@
     store.start({
       // A change from another phone can lower the pool; the count box
       // is re-capped on every redraw.
-      onData: function (list) { docs = list; renderStadium(); },
+      onData: function (list, meta) {
+        docs = list;
+        if (meta && meta.fromServer) showChecked(meta.at);
+        renderStadium();
+      },
       onStatus: showStatus,
       onNotice: toast,
       onError: function (e) {
@@ -393,6 +413,7 @@
       backTotal: $("#back-total"),
       syncStatus: $("#sync-status"),
       gameTimes: $("#game-times"),
+      checkedAt: $("#checked-at"),
       banner: $("#demo-banner"),
       userBar: $("#user-bar"),
       userWho: $("#user-who"),

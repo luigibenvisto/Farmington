@@ -24,22 +24,25 @@ function memoryStorage() {
 // Makes one simulated phone: a fake Firestore client plus the real synced store.
 function phone(backend, extra) {
   var c = backend.client();
-  var onlineFns = [], offlineFns = [];
-  var p = { client: c, data: [], status: null, notices: [], errors: [] };
+  var onlineFns = [], offlineFns = [], visibleFns = [];
+  var p = { client: c, data: [], status: null, notices: [], errors: [], shows: [] };
   p.store = FB.createFirebaseStore(c, c.initializeFirestore(), {
     storage: memoryStorage(),
     isOnline: c.isOnline,
     onOnline: function (fn) { onlineFns.push(fn); },
     onOffline: function (fn) { offlineFns.push(fn); },
+    onVisible: function (fn) { visibleFns.push(fn); },
+    isVisible: function () { return true; },
     live: extra && extra.live,
     readOnly: extra && extra.readOnly
   });
   p.goOffline = function () { c.setOnline(false); offlineFns.forEach(function (f) { f(); }); };
+  p.comeBack = function () { visibleFns.forEach(function (f) { f(); }); };
   p.goOnline = function () { c.setOnline(true); onlineFns.forEach(function (f) { f(); }); };
   p.find = function (id) { return p.data.filter(function (r) { return r.id === id; })[0]; };
   p.waiting = function () { return L.stadiumTotals(p.find("stadium")).waiting; };
   p.store.start({
-    onData: function (list) { p.data = list; },
+    onData: function (list) { p.data = list; p.shows.push(L.stadiumTotals(list.filter(function (r) { return r.id === "stadium"; })[0]).waiting); },
     onStatus: function (s) { p.status = s; },
     onNotice: function (m) { p.notices.push(m); },
     onError: function (e) { p.errors.push(e); }
@@ -312,4 +315,122 @@ test("sign out: stop() ends the live updates", async function () {
   await wait(20);
   assert.equal(a.waiting(), 4);
   assert.equal(b.waiting(), 0, "stopped phone no longer updates");
+});
+
+// ---------- Live updates that must not need a refresh ----------
+
+test("a viewer whose live updates stopped (locked phone) catches up when the page is back on screen", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true }), v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  v.client._freezeListeners();
+  await d.store.run("to", 6);
+  await wait(20);
+  assert.equal(v.waiting(), 0, "frozen listener: still the old count");
+  v.comeBack();
+  await wait(20);
+  assert.equal(v.waiting(), 6, "back on screen: the new count, no reload");
+  await d.store.run("to", 2);
+  await wait(20);
+  assert.equal(v.waiting(), 8, "and live updates flow again");
+});
+
+test("the server check fills in a missed update even if the listener stays stuck", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true }), v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  v.client._freezeListeners();
+  await d.store.run("to", 5);
+  await wait(20);
+  assert.equal(v.waiting(), 0);
+  // what the 20 second timer does
+  var fs = v.client;
+  var snap = await fs.getDocsFromServer(fs.collection(fs._db, "farmingtonDemo"));
+  assert.equal(snap.docs.length, 1);
+  await v.store.refresh();
+  assert.equal(v.waiting(), 5);
+});
+
+test("a server check with no signal is quiet, not an error", async function () {
+  var backend = Fake.createBackend();
+  var v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  v.client.setOnline(false);
+  await v.store.refresh();
+  assert.equal(v.errors.length, 0);
+});
+
+test("two drivers' phones log at the same moment: both runs count", async function () {
+  var backend = Fake.createBackend();
+  var a = phone(backend, { live: true }), b = phone(backend, { live: true });
+  await wait(20);
+  await Promise.all([a.store.run("to", 5), b.store.run("to", 4)]);
+  await wait(20);
+  assert.equal(a.waiting(), 9);
+  assert.equal(b.waiting(), 9);
+});
+
+// ---------- The driver's own screen ----------
+// On Luigi's phone the live update for the driver's own run came one run late,
+// so the driver's tally stayed one run behind. These tests make the live
+// updates late on purpose and check what the driver's screen is given.
+
+test("driver's screen: right after each run, also when live updates come late", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true });
+  await wait(20);
+  d.client.setLag(true);
+  await d.store.run("to", 6);
+  assert.equal(d.waiting(), 6, "first run shows at once");
+  assert.equal(d.find("stadium").log.length, 1, "first run is in the list");
+  await d.store.run("to", 4);
+  assert.equal(d.waiting(), 10);
+  await d.store.run("back", 3);
+  assert.equal(d.waiting(), 7, "return shows at once");
+  await wait(30);
+  assert.equal(d.waiting(), 7, "the late update doesn't pull the tally back");
+  await d.store.undoRun();
+  assert.equal(d.waiting(), 10, "undo shows at once");
+  await wait(30);
+  assert.equal(d.waiting(), 10);
+  await d.store.reset();
+  assert.equal(d.waiting(), 0, "new game shows at once");
+  await wait(30);
+  assert.equal(d.waiting(), 0, "the old count doesn't come back");
+  assert.equal(d.find("stadium").log.length, 0);
+});
+
+test("driver's screen matches the viewer's after a mix of runs", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true }), v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  d.client.setLag(true);
+  for (var x of [["to", 5], ["to", 3], ["back", 4], ["to", 2], ["back", 6]]) await d.store.run(x[0], x[1]);
+  await wait(30);
+  assert.equal(d.waiting(), 0);
+  assert.equal(v.waiting(), 0);
+  assert.deepEqual(d.find("stadium").log, v.find("stadium").log);
+});
+
+test("a run saved on a slow connection whose answer got lost is counted once, not twice", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true });
+  await wait(20);
+  d.client.loseNextAnswer();
+  var res = await d.store.run("to", 6);
+  assert.equal(res.queued, true, "the phone didn't hear back, so it keeps the run to send again");
+  await d.store._flush();
+  await wait(20);
+  assert.equal(d.waiting(), 6, "sent again, but counted once");
+  assert.equal(d.find("stadium").log.length, 1);
+});
+
+test("the same run sent twice is counted once", function () {
+  var r1 = L.applyRun(null, "to", 6, 1, "run-1");
+  var r2 = L.applyRun(r1.doc, "to", 6, 2, "run-1");
+  assert.equal(r2.duplicate, true);
+  assert.equal(L.stadiumTotals(r2.doc).waiting, 6);
+  var r3 = L.applyRun(r2.doc, "to", 6, 3, "run-2");
+  assert.equal(L.stadiumTotals(r3.doc).waiting, 12);
+  assert.equal(r3.doc.rev, 2);
 });
