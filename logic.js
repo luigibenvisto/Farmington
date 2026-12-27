@@ -50,25 +50,37 @@
     return t;
   }
 
+  // Every change to the stadium record adds 1 to its "rev". A phone can then
+  // tell a newer record from an older one that arrives late, and keep the
+  // newer. A run also carries an id: if the same run is sent twice (a slow
+  // connection that saved it but lost the answer), it is only counted once.
+  function nextRev(doc) { return ((doc && doc.rev) || 0) + 1; }
+
   // The driver logs a run: at most 14 people, and never more back than are waiting.
   // In synced mode this runs inside a Firestore transaction, so `doc` is always
   // the latest saved version, even if another phone tapped at the same moment.
-  function applyRun(doc, dir, wanted, at) {
+  function applyRun(doc, dir, wanted, at, id) {
     dir = dir === "back" ? "back" : "to";
     wanted = clampInt(wanted, 1, MAX_PEOPLE);
     var waiting = stadiumTotals(doc).waiting;
+    var already = id && ((doc && doc.log) || []).filter(function (e) { return e.id === id; })[0];
+    if (already) {
+      return { n: already.n, wanted: wanted, dir: already.dir, waiting: waiting, duplicate: true, doc: doc };
+    }
     var n = wanted;
     if (dir === "back") {
       if (waiting < 1) throw fail("all-back", "Everyone is already back. Nobody is waiting.");
       n = Math.min(wanted, waiting);
     }
-    var log = ((doc && doc.log) || []).concat([{ driver: DRIVER, dir: dir, n: n, at: at }]);
+    var entry = { driver: DRIVER, dir: dir, n: n, at: at };
+    if (id) entry.id = id;
+    var log = ((doc && doc.log) || []).concat([entry]);
     return {
       n: n,
       wanted: wanted,
       dir: dir,
       waiting: dir === "back" ? waiting - n : waiting + n,
-      doc: { type: "stadium", log: log }
+      doc: { type: "stadium", log: log, rev: nextRev(doc) }
     };
   }
 
@@ -77,7 +89,7 @@
     var log = ((doc && doc.log) || []).slice();
     if (!log.length) throw fail("empty", "There is no run to undo.");
     var removed = log.pop();
-    return { removed: removed, doc: { type: "stadium", log: log } };
+    return { removed: removed, doc: { type: "stadium", log: log, rev: nextRev(doc) } };
   }
 
   // When the game's runs started and ended, for the top of the recap.
@@ -124,6 +136,7 @@
     stadiumTotals: stadiumTotals,
     applyRun: applyRun,
     applyUndoRun: applyUndoRun,
+    nextRev: nextRev,
     gameTimes: gameTimes,
     emptyStadium: emptyStadium,
     seedRequests: seedRequests,

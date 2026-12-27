@@ -186,6 +186,7 @@ After any later change to the files on `main` (for example editing `firebase-con
 ## For developers: running the checks
 
 - `node --test tests/sync.test.js` runs the sync and counting rules (Node 18 or newer, no install). The sync checks use a fake in-memory Firestore.
+- `node tests/driver-screen-check.js` signs in a driver and a viewer on a fake Firebase whose live updates arrive one change late, as on a phone, and checks what the driver's screen shows after each run, return, undo and new game (needs `npm i jsdom`).
 - `node tests/browser-check.js` runs the real page as two phones side by side in a headless browser (needs Playwright).
 
 No build step and no other dependencies. The Firebase web SDK (version 12.19.0) loads from Google's CDN at `www.gstatic.com` only in the live test.
