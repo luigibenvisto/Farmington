@@ -14,10 +14,12 @@
 })(this, function () {
   "use strict";
 
-  var MAX_PEOPLE = 60;
+  // One 14-passenger vehicle: a run never carries more than 14 people.
+  var MAX_PEOPLE = 14;
   var MIN = 60000;
   var STADIUM_ID = "stadium";
-  var DRIVERS = ["Driver A", "Driver B"];
+  // One vehicle, one driver. Older runs may still say "Driver A" or "Driver B".
+  var DRIVER = "Driver";
 
   function clampInt(v, min, max) {
     v = Math.floor(Number(v));
@@ -25,7 +27,6 @@
     return Math.min(max, Math.max(min, v));
   }
 
-  function cleanDriver(d) { return DRIVERS.indexOf(d) >= 0 ? d : DRIVERS[0]; }
 
   function fail(code, message) {
     var e = new Error(message);
@@ -35,26 +36,24 @@
 
   // ---------- Stadium runs ----------
   // One shared record ("stadium") holds every run of the day:
-  //   { driver: "Driver A", dir: "to" or "back", n: 6, at: time }
+  //   { driver: "Driver", dir: "to" or "back", n: 6, at: time }
   // People brought "to" the stadium go into one pool. Runs "back" take people
-  // out of that pool, whichever driver brought them.
+  // out of that pool.
 
   function stadiumTotals(doc) {
-    var t = { brought: 0, back: 0, waiting: 0, drivers: {} };
-    DRIVERS.forEach(function (d) { t.drivers[d] = { to: 0, back: 0 }; });
+    var t = { brought: 0, back: 0, waiting: 0 };
     ((doc && doc.log) || []).forEach(function (e) {
-      var d = t.drivers[e.driver] || (t.drivers[e.driver] = { to: 0, back: 0 });
-      if (e.dir === "back") { t.back += e.n; d.back += e.n; }
-      else { t.brought += e.n; d.to += e.n; }
+      if (e.dir === "back") t.back += e.n;
+      else t.brought += e.n;
     });
     t.waiting = Math.max(0, t.brought - t.back);
     return t;
   }
 
-  // A driver logs a run. Never takes back more people than are waiting.
+  // The driver logs a run: at most 14 people, and never more back than are waiting.
   // In synced mode this runs inside a Firestore transaction, so `doc` is always
-  // the latest saved version, even if the other driver tapped at the same moment.
-  function applyRun(doc, dir, wanted, driver, at) {
+  // the latest saved version, even if another phone tapped at the same moment.
+  function applyRun(doc, dir, wanted, at) {
     dir = dir === "back" ? "back" : "to";
     wanted = clampInt(wanted, 1, MAX_PEOPLE);
     var waiting = stadiumTotals(doc).waiting;
@@ -63,7 +62,7 @@
       if (waiting < 1) throw fail("all-back", "Everyone is already back. Nobody is waiting.");
       n = Math.min(wanted, waiting);
     }
-    var log = ((doc && doc.log) || []).concat([{ driver: cleanDriver(driver), dir: dir, n: n, at: at }]);
+    var log = ((doc && doc.log) || []).concat([{ driver: DRIVER, dir: dir, n: n, at: at }]);
     return {
       n: n,
       wanted: wanted,
@@ -81,55 +80,52 @@
     return { removed: removed, doc: { type: "stadium", log: log } };
   }
 
+  // When the game's runs started and ended, for the top of the recap.
+  // Start: the first run to the stadium. End: the run back that brought the
+  // last people home. If people are still waiting, there is no end yet.
+  function gameTimes(doc) {
+    var log = (doc && doc.log) || [];
+    var start = null, end = null, waiting = 0;
+    log.forEach(function (e) {
+      if (e.dir === "back") {
+        waiting = Math.max(0, waiting - e.n);
+        if (waiting === 0 && start !== null) end = e.at;
+      } else {
+        if (start === null) start = e.at;
+        waiting += e.n;
+        end = null;
+      }
+    });
+    return { start: start, end: end };
+  }
+
+  // A new game: the stadium record with no runs. Used for the live test.
+  function emptyStadium() {
+    return [{ id: STADIUM_ID, type: "stadium", log: [] }];
+  }
+
   // Sample data. A fixed id ("stadium") so two phones seeding at the same
   // time write the same record instead of creating duplicates.
   // Starts with 14 brought, 6 driven back, so 8 still waiting.
   function seedRequests(now) {
     var ago = function (m) { return now - m * MIN; };
     return [{ id: STADIUM_ID, type: "stadium", log: [
-      { driver: "Driver A", dir: "to", n: 8, at: ago(95) },
-      { driver: "Driver B", dir: "to", n: 6, at: ago(88) },
-      { driver: "Driver A", dir: "back", n: 4, at: ago(9) },
-      { driver: "Driver B", dir: "back", n: 2, at: ago(4) }
+      { driver: DRIVER, dir: "to", n: 8, at: ago(95) },
+      { driver: DRIVER, dir: "to", n: 6, at: ago(70) },
+      { driver: DRIVER, dir: "back", n: 4, at: ago(9) },
+      { driver: DRIVER, dir: "back", n: 2, at: ago(4) }
     ] }];
   }
 
-  // ---------- Trip timer (kept on each driver's own phone) ----------
-
-  // 754000 ms -> "12:34", 3723000 ms -> "1:02:03".
-  function formatDuration(ms) {
-    var total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-    var h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60, sec = total % 60;
-    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
-    return h ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec);
-  }
-
-  // Finished trips for one driver that ended on the same calendar day as `now`.
-  function tripsToday(trips, driver, now) {
-    var day = new Date(now).toDateString();
-    return (trips || []).filter(function (t) {
-      return t.driver === driver && new Date(t.end).toDateString() === day;
-    });
-  }
-
-  // How many trips and the average trip time.
-  function tripStats(trips) {
-    var n = trips.length;
-    if (!n) return { count: 0, avgMs: 0 };
-    var sum = trips.reduce(function (a, t) { return a + (t.end - t.start); }, 0);
-    return { count: n, avgMs: Math.round(sum / n) };
-  }
-
   return {
-    formatDuration: formatDuration,
-    tripsToday: tripsToday,
-    tripStats: tripStats,
     MAX_PEOPLE: MAX_PEOPLE,
     STADIUM_ID: STADIUM_ID,
-    DRIVERS: DRIVERS,
+    DRIVER: DRIVER,
     stadiumTotals: stadiumTotals,
     applyRun: applyRun,
     applyUndoRun: applyUndoRun,
+    gameTimes: gameTimes,
+    emptyStadium: emptyStadium,
     seedRequests: seedRequests,
     fail: fail
   };

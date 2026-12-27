@@ -6,50 +6,25 @@
  * store (store-local.js) when firebase-config.js still has placeholders.
  * Whenever the store says the data changed, we redraw.
  *
- * All data is invented for the demo. Head counts only, never names.
+ * Two ways it runs:
+ * - Demo: firebase-config.js still has placeholders. No sign-in, invented
+ *   sample data, kept on this phone only.
+ * - Live test: firebase-config.js is filled in. People sign in first. Drivers
+ *   log runs; viewers (managers) follow the count. The count starts empty.
+ *
+ * Head counts only, never names of passengers.
  */
 (function () {
   "use strict";
 
   var L = window.FarmLogic;
-  var SETTINGS_KEY = "farmingtonApp.settings.v5";
-  var TRIPS_KEY = "farmingtonApp.trips.v1";
-
-  // Per-phone choice: which driver uses this phone. Not shared between phones.
-  var settings = loadSettings();
   // The shared data, as last sent by the store.
   var docs = [];
   var store = null;
   var els = {};
-  var resetTimer, offlineTimer, tripTick;
-  // Trip timer: kept on this phone only. active is keyed by driver, done is a list of finished trips.
-  var trips = loadTrips();
-
-  // ---------- Per-phone settings ----------
-
-  function loadSettings() {
-    var s = { driver: "Driver A" };
-    try { Object.assign(s, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch (e) { /* defaults */ }
-    if (L.DRIVERS.indexOf(s.driver) < 0) s.driver = "Driver A";
-    return s;
-  }
-
-  function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
-  }
-
-  function loadTrips() {
-    var t = { active: {}, done: [] };
-    try { Object.assign(t, JSON.parse(localStorage.getItem(TRIPS_KEY)) || {}); } catch (e) { /* defaults */ }
-    if (!t.active || typeof t.active !== "object") t.active = {};
-    if (!Array.isArray(t.done)) t.done = [];
-    return t;
-  }
-
-  function saveTrips() {
-    trips.done = trips.done.slice(-200); // keep the phone's list small
-    try { localStorage.setItem(TRIPS_KEY, JSON.stringify(trips)); } catch (e) { /* ignore */ }
-  }
+  var resetTimer, offlineTimer;
+  var live = false;      // true for the signed-in live test
+  var role = "driver";   // "driver" or "viewer" (live test only)
 
   // ---------- Helpers ----------
 
@@ -81,12 +56,12 @@
   }
 
   // ---------- The run form ----------
-  // The head count starts empty every time. Going back, it can never be more
-  // than the people still waiting; going to the stadium, never more than 60.
+  // The head count starts empty every time. One 14-passenger van, so a run is
+  // never more than 14, and going back never more than the people waiting.
 
   function formDir() { return els.formRun.elements.dir.value; } // "to", "back" or ""
 
-  function maxPeople() { return formDir() === "back" ? waitingNow() : L.MAX_PEOPLE; }
+  function maxPeople() { return formDir() === "back" ? Math.min(waitingNow(), L.MAX_PEOPLE) : L.MAX_PEOPLE; }
 
   // Reads the typed number, keeps it between 0 and the limit, and writes it back.
   // 0 shows as an empty box.
@@ -123,18 +98,20 @@
     els.plusBtn.disabled = !dir || c.n >= max;
 
     if (!dir) els.runHint.textContent = "Pick where you are going first.";
-    else if (dir === "back") {
-      els.runHint.textContent = (capped || c.capped)
-        ? "Only " + people(waiting) + " waiting. You can bring back up to " + waiting + "."
-        : people(waiting) + " waiting. You can bring back up to " + waiting + ".";
-    } else els.runHint.textContent = "";
+    else if (dir === "back" && waiting <= L.MAX_PEOPLE) {
+      els.runHint.textContent = ((capped || c.capped) ? "Only " : "") + people(waiting) +
+        " waiting. You can bring back up to " + waiting + ".";
+    } else {
+      els.runHint.textContent = (dir === "back" ? people(waiting) + " waiting. " : "") +
+        "The van takes up to " + L.MAX_PEOPLE + " people a run.";
+    }
     els.runHint.classList.toggle("warn", !!(capped || c.capped));
 
     els.runBtn.disabled = !dir || c.n < 1;
     els.runBtn.textContent = !dir ? "Pick where you are going"
       : c.n < 1 ? "Enter how many people"
-      : settings.driver + (dir === "back" ? " brought back " + people(c.n) + " to Farmington"
-        : " brought " + people(c.n) + " to the stadium");
+      : dir === "back" ? "Brought back " + people(c.n) + " to Farmington"
+        : "Brought " + people(c.n) + " to the stadium";
   }
 
   // ---------- Status label (Local / Live / Offline) ----------
@@ -142,15 +119,15 @@
   function showStatus(s) {
     var label = els.syncStatus;
     clearTimeout(offlineTimer);
-    if (s.mode === "local") {
+    if (s.mode === "signedout") {
+      label.className = "sync-status local";
+      label.textContent = "Live test, sign in";
+    } else if (s.mode === "local") {
       label.className = "sync-status local";
       label.textContent = "Local demo mode, not synced";
     } else if (s.mode === "problem") {
       label.className = "sync-status broken";
       label.textContent = "Sync problem, not saving";
-    } else if (s.mode === "broken") {
-      label.className = "sync-status broken";
-      label.textContent = "Not connected. Reload when online";
     } else if (s.offline || s.pending) {
       // Wait a moment before saying "Offline", so a normal start-up doesn't flash it.
       var text = "Offline, will sync" + (s.pending ? " (" + s.pending + " waiting)" : "");
@@ -165,13 +142,7 @@
 
   // ---------- Drawing ----------
 
-  function renderDriver() {
-    els.formRun.querySelectorAll("input[name='driver']").forEach(function (r) {
-      r.checked = r.value === settings.driver;
-    });
-  }
-
-  // The stadium count: one shared pool for every driver.
+  // The stadium count: one shared pool.
   function renderStadium() {
     var doc = stadiumDoc();
     var t = L.stadiumTotals(doc);
@@ -185,77 +156,27 @@
       : t.brought ? (t.waiting === 1 ? "person still at the stadium" : "people still at the stadium")
       : "Nobody brought to the stadium yet";
 
-    els.driverSplit.textContent = L.DRIVERS.map(function (d) {
-      var x = t.drivers[d];
-      return d + ": brought " + x.to + ", brought back " + x.back;
-    }).join(" · ");
+    // Start and end of the game's runs, above the recap.
+    var times = L.gameTimes(doc);
+    els.gameTimes.hidden = times.start === null;
+    els.gameTimes.textContent = times.start === null ? ""
+      : "Started " + clockTime(times.start) + " · " +
+        (times.end !== null ? "Ended " + clockTime(times.end) : "Not ended yet");
 
     var log = ((doc && doc.log) || []).slice().reverse();
     els.runCount.textContent = log.length ? log.length + (log.length === 1 ? " run" : " runs") : "";
-    els.runLog.innerHTML = store && store.mode === "broken"
-      ? '<li class="empty">Could not connect to live sync. Check the connection and reload.</li>'
-      : log.length ? log.map(function (e, i) {
-        var what = e.dir === "back" ? " brought back " + people(e.n) + " to Farmington"
-          : " brought " + people(e.n) + " to the stadium";
+    els.runLog.innerHTML = log.length ? log.map(function (e, i) {
+        var what = e.dir === "back" ? "Brought back " + people(e.n) + " to Farmington"
+          : "Brought " + people(e.n) + " to the stadium";
         var undo = i === 0 ? '<button type="button" class="link-btn" data-action="undo-run">Undo</button>' : "";
-        return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span><strong>' + esc(e.driver) +
-          "</strong>" + what + ", " + esc(clockTime(e.at)) + "</span>" + undo + "</li>";
+        return '<li class="run-row ' + (e.dir === "back" ? "back" : "to") + '"><span>' + what + ", <strong>" +
+          esc(clockTime(e.at)) + "</strong></span>" + undo + "</li>";
       }).join("") : '<li class="empty">No runs yet.</li>';
     updateForm();
   }
 
-  // ---------- Trip timer ----------
-
-  function renderTrip() {
-    var active = trips.active[settings.driver];
-    var now = Date.now();
-    clearInterval(tripTick);
-    if (active) {
-      els.tripClock.textContent = L.formatDuration(now - active.start);
-      els.tripSub.textContent = settings.driver + " trip started " + clockTime(active.start);
-      els.tripBtn.textContent = "Trip complete";
-      els.tripBtn.className = "btn btn-complete btn-block";
-      tripTick = setInterval(function () {
-        els.tripClock.textContent = L.formatDuration(Date.now() - active.start);
-      }, 1000);
-    } else {
-      els.tripClock.textContent = L.formatDuration(0);
-      els.tripSub.textContent = "Tap Start trip when you leave with riders.";
-      els.tripBtn.textContent = "Start trip";
-      els.tripBtn.className = "btn btn-start btn-block";
-    }
-
-    var today = L.tripsToday(trips.done, settings.driver, now);
-    var st = L.tripStats(today);
-    els.tripSummary.textContent = st.count
-      ? st.count + (st.count === 1 ? " trip" : " trips") + " today, avg " + L.formatDuration(st.avgMs)
-      : "No trips yet today";
-    els.tripLog.innerHTML = today.slice().reverse().slice(0, 5).map(function (t) {
-      return "<li><span>Trip done " + esc(clockTime(t.end)) + "</span>" +
-        '<span class="done-dur">' + esc(L.formatDuration(t.end - t.start)) + "</span></li>";
-    }).join("");
-  }
-
-  function onTripButton() {
-    var d = settings.driver;
-    var active = trips.active[d];
-    if (active) {
-      var t = { driver: d, start: active.start, end: Date.now() };
-      trips.done.push(t);
-      delete trips.active[d];
-      toast("Trip complete in " + L.formatDuration(t.end - t.start));
-    } else {
-      trips.active[d] = { start: Date.now() };
-      toast("Trip started");
-    }
-    saveTrips();
-    renderTrip();
-  }
-
   function render() {
-    renderDriver();
     renderStadium();
-    renderTrip();
   }
 
   // ---------- Actions ----------
@@ -267,7 +188,7 @@
     var n = c.n;
     els.runBtn.disabled = true;
     els.runBtn.textContent = "Saving...";
-    store.run(dir, n, settings.driver).then(function (res) {
+    store.run(dir, n).then(function (res) {
       clearForm();
       if (res.queued) toast("No signal. Run saved on this phone, will sync when back online.");
       else if (res.n < res.wanted) toast("Only " + res.n + " were waiting. Logged " + res.n + ". Everyone is back.");
@@ -281,7 +202,7 @@
   function undoRun() {
     store.undoRun().then(function (res) {
       var e = res.removed;
-      toast("Removed: " + e.driver + (e.dir === "back" ? " brought back " : " brought ") + people(e.n));
+      toast("Removed: " + (e.dir === "back" ? "brought back " : "brought ") + people(e.n));
     }, function (e) { toast(e.message); });
   }
 
@@ -290,7 +211,7 @@
     var btn = els.resetBtn;
     if (btn.dataset.armed !== "1") {
       btn.dataset.armed = "1";
-      btn.textContent = "Tap again to reset";
+      btn.textContent = live ? "Tap again to clear the count" : "Tap again to reset";
       resetTimer = setTimeout(disarm, 4000);
       return;
     }
@@ -298,19 +219,17 @@
     btn.disabled = true;
     store.reset().then(function () {
       clearForm();
-      trips = { active: {}, done: [] };
-      saveTrips();
-      renderTrip();
       renderStadium();
       window.scrollTo(0, 0);
-      toast(store.mode === "sync" ? "Demo reset for every phone" : "Demo reset to sample data");
+      toast(live ? "New game. The count is cleared on every phone."
+        : store.mode === "sync" ? "Demo reset for every phone" : "Demo reset to sample data");
     }, function (e) { toast(e.message); }).then(function () { btn.disabled = false; });
   }
 
   function disarm() {
     clearTimeout(resetTimer);
     els.resetBtn.dataset.armed = "";
-    els.resetBtn.textContent = "Reset demo";
+    els.resetBtn.textContent = live ? "Start a new game (clear the count)" : "Reset demo";
   }
 
   // ---------- Picking the store ----------
@@ -324,31 +243,135 @@
     };
   }
 
-  // A stand-in used only if Firebase is set up but could not be loaded.
-  function brokenStore() {
-    var no = function () { return Promise.reject(new Error("Not connected. Reload when online.")); };
-    return {
-      mode: "broken",
-      start: function (h) { h.onStatus({ mode: "broken" }); h.onData([]); },
-      run: no, undoRun: no, reset: no
-    };
+  function startStore(s) {
+    store = s;
+    store.start({
+      // A change from another phone can lower the pool; the count box
+      // is re-capped on every redraw.
+      onData: function (list) { docs = list; renderStadium(); },
+      onStatus: showStatus,
+      onNotice: toast,
+      onError: function (e) {
+        // For example Firebase refused access, or the rules were changed.
+        console.error(e);
+        showStatus({ mode: "problem" });
+        toast("Sync problem: " + e.message);
+      }
+    });
   }
 
-  function chooseStore() {
+  function stopStore() {
+    if (store && store.stop) store.stop();
+    store = null;
+    docs = [];
+  }
+
+  // ---------- Sign-in (live test only) ----------
+
+  // Which screen shows: "login", "noaccess", or "app".
+  function showScreen(name) {
+    els.viewLogin.hidden = name !== "login";
+    els.viewNoAccess.hidden = name !== "noaccess";
+    els.viewDriver.hidden = name !== "app";
+    els.userBar.hidden = name === "login";
+    if (name !== "app") showStatus({ mode: "signedout" });
+  }
+
+  function setRole(r) {
+    role = r;
+    document.body.classList.toggle("role-viewer", r === "viewer");
+    document.body.classList.toggle("role-driver", r === "driver");
+  }
+
+  function loginMessage(e) {
+    var c = (e && e.code) || "";
+    if (c === "auth/invalid-email") return "That email doesn't look right.";
+    if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found" ||
+        c === "auth/invalid-login-credentials") return "Wrong email or password.";
+    if (c === "auth/too-many-requests") return "Too many tries. Wait a few minutes, or use Forgot password.";
+    if (c === "auth/network-request-failed") return "No connection. Try again when you have signal.";
+    if (c === "auth/user-disabled") return "This account is switched off. Ask Luigi.";
+    return "Could not sign in. " + ((e && e.message) || "");
+  }
+
+  function startLive(cfg) {
+    live = true;
+    document.body.classList.add("mode-live");
+    els.banner.textContent = "Live test run. Head counts only.";
+    disarm();
+    showScreen("login");
+    els.loginMsg.textContent = "";
+    els.loginBtn.disabled = true;
+    els.loginBtn.textContent = "Loading...";
+
     var FB = window.FarmFirebaseStore;
-    var cfg = window.FARMINGTON_FIREBASE_CONFIG;
-    if (!FB.isConfigured(cfg)) {
-      return Promise.resolve(window.FarmLocalStore.createLocalStore({ storage: window.localStorage, window: window }));
-    }
-    return Promise.all([
-      import(FB.SDK_BASE + "firebase-app.js"),
-      import(FB.SDK_BASE + "firebase-firestore.js")
-    ]).then(function (sdk) {
-      var db = FB.connect(cfg, sdk[0], sdk[1]);
-      return FB.createFirebaseStore(sdk[1], db, browserHooks());
+    FB.loadSdk().then(function (sdk) {
+      var fb = FB.connect(cfg, sdk);
+      var A = sdk.auth;
+      els.loginBtn.disabled = false;
+      els.loginBtn.textContent = "Sign in";
+
+      A.onAuthStateChanged(fb.auth, function (user) {
+        stopStore();
+        if (!user) {
+          setRole("driver");
+          showScreen("login");
+          return;
+        }
+        els.userWho.textContent = user.email;
+        showScreen("noaccess");
+        els.noAccessMsg.textContent = "Checking access...";
+        FB.readRole(sdk.fs, fb.db, user.email).then(function (r) {
+          if (!r) throw { code: "permission-denied" };
+          setRole(r);
+          els.userWho.textContent = user.email + (r === "viewer" ? " · following the count" : " · driver");
+          showScreen("app");
+          render();
+          startStore(FB.createFirebaseStore(sdk.fs, fb.db, Object.assign(browserHooks(), {
+            live: true,
+            readOnly: r === "viewer"
+          })));
+        }).catch(function (e) {
+          els.noAccessMsg.textContent = e && e.code === "permission-denied"
+            ? "This account is not on the ride board list. Ask Luigi to add " + user.email + "."
+            : "Could not check access. Check the connection and reload.";
+        });
+      });
+
+      els.formLogin.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var f = els.formLogin.elements;
+        var email = f.email.value.trim();
+        if (!email || !f.password.value) { els.loginMsg.textContent = "Enter your email and password."; return; }
+        els.loginMsg.textContent = "";
+        els.loginBtn.disabled = true;
+        els.loginBtn.textContent = "Signing in...";
+        A.signInWithEmailAndPassword(fb.auth, email, f.password.value).then(function () {
+          f.password.value = "";
+        }, function (err) {
+          els.loginMsg.textContent = loginMessage(err);
+        }).then(function () {
+          els.loginBtn.disabled = false;
+          els.loginBtn.textContent = "Sign in";
+        });
+      });
+
+      els.forgotBtn.addEventListener("click", function () {
+        var email = els.formLogin.elements.email.value.trim();
+        if (!email) { els.loginMsg.textContent = "Type your email first, then tap Forgot password."; return; }
+        A.sendPasswordResetEmail(fb.auth, email).then(function () {
+          els.loginMsg.textContent = "";
+          toast("If that email has an account, a link to set a new password is on its way.");
+        }, function (err) { els.loginMsg.textContent = loginMessage(err); });
+      });
+
+      var out = function () { A.signOut(fb.auth); };
+      els.signoutBtn.addEventListener("click", out);
+      els.noAccessSignout.addEventListener("click", out);
     }).catch(function (e) {
       console.error("Firebase failed to load", e);
-      return brokenStore();
+      els.loginBtn.textContent = "Sign in";
+      els.loginMsg.textContent = "Could not load sign-in. Check the connection and reload.";
     });
   }
 
@@ -368,27 +391,26 @@
       waitingLabel: $("#waiting-label"),
       broughtTotal: $("#brought-total"),
       backTotal: $("#back-total"),
-      driverSplit: $("#driver-split"),
       syncStatus: $("#sync-status"),
+      gameTimes: $("#game-times"),
+      banner: $("#demo-banner"),
+      userBar: $("#user-bar"),
+      userWho: $("#user-who"),
+      signoutBtn: $("#signout-btn"),
+      viewLogin: $("#view-login"),
+      viewNoAccess: $("#view-noaccess"),
+      noAccessMsg: $("#noaccess-msg"),
+      noAccessSignout: $("#noaccess-signout"),
+      viewDriver: $("#view-driver"),
+      formLogin: $("#form-login"),
+      loginMsg: $("#login-msg"),
+      loginBtn: $("#login-btn"),
+      forgotBtn: $("#forgot-btn"),
       resetBtn: $("#reset-btn"),
-      tripClock: $("#trip-clock"),
-      tripSub: $("#trip-sub"),
-      tripBtn: $("#trip-btn"),
-      tripSummary: $("#trip-summary"),
-      tripLog: $("#trip-log"),
       toast: $("#toast")
     };
 
     var f = els.formRun;
-
-    // Driver A or B: remembered on this phone. A new driver starts with an empty count.
-    f.querySelectorAll("input[name='driver']").forEach(function (r) {
-      r.addEventListener("change", function () {
-        settings.driver = r.value; saveSettings();
-        f.elements.n.value = "";
-        updateForm(); renderTrip();
-      });
-    });
 
     // Changing direction always empties the count, so nothing carries over.
     f.querySelectorAll("input[name='dir']").forEach(function (r) {
@@ -413,38 +435,20 @@
 
     f.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (store && !els.runBtn.disabled) logRun();
+      if (store && role === "driver" && !els.runBtn.disabled) logRun();
     });
 
     els.runLog.addEventListener("click", function (e) {
-      if (e.target.closest("[data-action='undo-run']") && store) undoRun();
+      if (e.target.closest("[data-action='undo-run']") && store && role === "driver") undoRun();
     });
 
-    els.tripBtn.addEventListener("click", onTripButton);
-
-    els.resetBtn.addEventListener("click", function () { if (store) onReset(); });
+    els.resetBtn.addEventListener("click", function () { if (store && role === "driver") onReset(); });
 
     render();
 
-    chooseStore().then(function (s) {
-      store = s;
-      store.start({
-        // A change from the other driver can lower the pool; the count box
-        // is re-capped on every redraw.
-        onData: function (list) { docs = list; renderStadium(); },
-        onStatus: showStatus,
-        onNotice: toast,
-        onError: function (e) {
-          // For example the demo rules have expired, or Firebase refused access.
-          console.error(e);
-          showStatus({ mode: "problem" });
-          toast("Sync problem: " + e.message);
-        }
-      });
-    });
-
-    // Keep today's trip list current past midnight.
-    setInterval(renderTrip, 30000);
+    var cfg = window.FARMINGTON_FIREBASE_CONFIG;
+    if (window.FarmFirebaseStore.isConfigured(cfg)) startLive(cfg);
+    else startStore(window.FarmLocalStore.createLocalStore({ storage: window.localStorage, window: window }));
   }
 
   document.addEventListener("DOMContentLoaded", init);
