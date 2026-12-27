@@ -24,17 +24,20 @@ function memoryStorage() {
 // Makes one simulated phone: a fake Firestore client plus the real synced store.
 function phone(backend, extra) {
   var c = backend.client();
-  var onlineFns = [], offlineFns = [];
+  var onlineFns = [], offlineFns = [], visibleFns = [];
   var p = { client: c, data: [], status: null, notices: [], errors: [] };
   p.store = FB.createFirebaseStore(c, c.initializeFirestore(), {
     storage: memoryStorage(),
     isOnline: c.isOnline,
     onOnline: function (fn) { onlineFns.push(fn); },
     onOffline: function (fn) { offlineFns.push(fn); },
+    onVisible: function (fn) { visibleFns.push(fn); },
+    isVisible: function () { return true; },
     live: extra && extra.live,
     readOnly: extra && extra.readOnly
   });
   p.goOffline = function () { c.setOnline(false); offlineFns.forEach(function (f) { f(); }); };
+  p.comeBack = function () { visibleFns.forEach(function (f) { f(); }); };
   p.goOnline = function () { c.setOnline(true); onlineFns.forEach(function (f) { f(); }); };
   p.find = function (id) { return p.data.filter(function (r) { return r.id === id; })[0]; };
   p.waiting = function () { return L.stadiumTotals(p.find("stadium")).waiting; };
@@ -312,4 +315,57 @@ test("sign out: stop() ends the live updates", async function () {
   await wait(20);
   assert.equal(a.waiting(), 4);
   assert.equal(b.waiting(), 0, "stopped phone no longer updates");
+});
+
+// ---------- Live updates that must not need a refresh ----------
+
+test("a viewer whose live updates stopped (locked phone) catches up when the page is back on screen", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true }), v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  v.client._freezeListeners();
+  await d.store.run("to", 6);
+  await wait(20);
+  assert.equal(v.waiting(), 0, "frozen listener: still the old count");
+  v.comeBack();
+  await wait(20);
+  assert.equal(v.waiting(), 6, "back on screen: the new count, no reload");
+  await d.store.run("to", 2);
+  await wait(20);
+  assert.equal(v.waiting(), 8, "and live updates flow again");
+});
+
+test("the server check fills in a missed update even if the listener stays stuck", async function () {
+  var backend = Fake.createBackend();
+  var d = phone(backend, { live: true }), v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  v.client._freezeListeners();
+  await d.store.run("to", 5);
+  await wait(20);
+  assert.equal(v.waiting(), 0);
+  // what the 20 second timer does
+  var fs = v.client;
+  var snap = await fs.getDocsFromServer(fs.collection(fs._db, "farmingtonDemo"));
+  assert.equal(snap.docs.length, 1);
+  await v.store.refresh();
+  assert.equal(v.waiting(), 5);
+});
+
+test("a server check with no signal is quiet, not an error", async function () {
+  var backend = Fake.createBackend();
+  var v = phone(backend, { live: true, readOnly: true });
+  await wait(20);
+  v.client.setOnline(false);
+  await v.store.refresh();
+  assert.equal(v.errors.length, 0);
+});
+
+test("two drivers' phones log at the same moment: both runs count", async function () {
+  var backend = Fake.createBackend();
+  var a = phone(backend, { live: true }), b = phone(backend, { live: true });
+  await wait(20);
+  await Promise.all([a.store.run("to", 5), b.store.run("to", 4)]);
+  await wait(20);
+  assert.equal(a.waiting(), 9);
+  assert.equal(b.waiting(), 9);
 });

@@ -330,3 +330,7 @@ ul.run-log .run-row.back { border-left-color: var(--done); }
 .role-viewer #reset-btn,
 .role-viewer [data-action="undo-run"] { display: none; }
 .mode-live .about details { display: none; }
+
+/* When this phone last heard from the server (live test) */
+.checked-at { margin: 6px 0 0; text-align: center; color: var(--muted); font-size: 14px; }
+.checked-at[hidden] { display: none; }

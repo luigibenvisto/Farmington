@@ -79,7 +79,7 @@
       }
 
       function deliver() {
-        listeners.forEach(function (l) { l.next(snapshotFor(l.col)); });
+        listeners.forEach(function (l) { if (!l.frozen) l.next(snapshotFor(l.col)); });
       }
 
       var api = {
@@ -126,6 +126,15 @@
         getDocs: function (colRef) {
           return tick().then(function () { return snapshotFor(colRef.path); });
         },
+
+        getDocsFromServer: function (colRef) {
+          if (!online) return Promise.reject(err("unavailable", "offline"));
+          return tick().then(function () { return snapshotFor(colRef.path); });
+        },
+
+        // Test control: a live listener that stops getting updates, as a
+        // phone browser can after the phone is locked.
+        _freezeListeners: function () { listeners.forEach(function (l) { l.frozen = true; }); },
 
         getDoc: function (ref) {
           return tick().then(function () {

@@ -41,6 +41,10 @@
   var ACCESS_COLLECTION = "farmingtonAccess";
   var ACCESS_DOC = "people";
 
+  // While the page is open and on screen, the app also asks the server for
+  // the latest count this often, in case a live update was missed.
+  var CHECK_MS = 20000;
+
   // Where runs logged while offline wait to be sent.
   var QUEUE_KEY = "farmingtonApp.waitingRuns.v3";
 
@@ -53,13 +57,21 @@
     });
   }
 
-  // Opens Firebase: the app, Firestore with offline persistence switched on,
-  // and sign-in. If a browser can't keep an offline copy (some private modes),
-  // Firestore quietly falls back to memory and the app still works online.
+  // Opens Firebase: the app, Firestore and sign-in.
+  // - The data is kept in memory, not in the browser's database (IndexedDB).
+  //   On iPhones the browser can quietly close that database while the phone
+  //   is locked or the page is in the background, and live updates then stop
+  //   until a reload. Runs logged without signal still wait safely on the
+  //   phone in our own small list (see QUEUE_KEY).
+  // - Long polling instead of a streaming connection: mobile networks and
+  //   phone browsers sometimes hold a stream back, so changes only showed
+  //   after a refresh. Long polling is a little slower to start but delivers
+  //   every change.
   function connect(config, sdk) {
     var app = sdk.app.initializeApp(config);
     var db = sdk.fs.initializeFirestore(app, {
-      localCache: sdk.fs.persistentLocalCache({ tabManager: sdk.fs.persistentMultipleTabManager() })
+      localCache: sdk.fs.memoryLocalCache(),
+      experimentalForceLongPolling: true
     });
     return { app: app, db: db, auth: sdk.auth.getAuth(app) };
   }
@@ -99,7 +111,11 @@
 
   // fs:   the Firestore functions (from the CDN, or a fake one in tests)
   // db:   the database from connect()
-  // opts: { storage, isOnline(), onOnline(fn), onOffline(fn), live }
+  // opts: { storage, isOnline(), onOnline(fn), onOffline(fn), onVisible(fn),
+  //         isVisible(), live, readOnly }
+  //   onVisible: called when the page comes back on screen (phone unlocked,
+  //   tab or app switched back). The store then listens afresh and asks the
+  //   server for the latest count.
   //   live: true for the real test run. A new database then starts with an
   //   empty count instead of the invented sample data, and reset clears it.
   //   readOnly: true for viewers. They never write, not even the first record.
@@ -111,6 +127,7 @@
     var flushing = false;
     var queue = loadQueue();
     var unsubscribe = null;
+    var checkTimer = null;
 
     function loadQueue() {
       try {
@@ -148,6 +165,50 @@
           tx.set(ref, result.doc);
           return result;
         });
+      });
+    }
+
+    function deliver(list, cached) {
+      if (!h) return;
+      fromCache = cached;
+      // Very first visit to an empty database: add the starting data.
+      if (!cached && !list.length && !seeded && !opts.readOnly) {
+        seeded = true;
+        var b = fs.writeBatch(db);
+        seedBatch(b);
+        b.commit().catch(function (e) { if (h) h.onError(e); });
+      }
+      h.onData(list, { fromServer: !cached, at: Date.now() });
+      sendStatus();
+      if (!cached) flush();
+    }
+
+    function toList(snap) {
+      return snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
+    }
+
+    // Live updates: Firestore calls us each time anything in the collection
+    // changes, on any phone.
+    function listen() {
+      if (unsubscribe) unsubscribe();
+      unsubscribe = fs.onSnapshot(col, { includeMetadataChanges: true }, function (snap) {
+        deliver(toList(snap), snap.metadata.fromCache);
+      }, function (e) { if (h) h.onError(e); });
+    }
+
+    // Start listening afresh, for example after the phone was locked.
+    function refresh() {
+      if (h) listen();
+    }
+
+    // Ask the server directly for the latest data, in case a live update was
+    // missed. A failed check (no signal) is not an error: the next one retries.
+    function checkServer() {
+      if (!h || !fs.getDocsFromServer) return Promise.resolve();
+      return fs.getDocsFromServer(col).then(function (snap) {
+        deliver(toList(snap), false);
+      }, function (e) {
+        if (!isConnectionError(e) && h) h.onError(e);
       });
     }
 
@@ -192,28 +253,20 @@
 
       start: function (handlers) {
         h = handlers;
-        unsubscribe = fs.onSnapshot(col, { includeMetadataChanges: true }, function (snap) {
-          if (!h) return;
-          fromCache = snap.metadata.fromCache;
-          var list = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
-
-          // Very first visit to an empty database: add the starting data.
-          if (!fromCache && !list.length && !seeded && !opts.readOnly) {
-            seeded = true;
-            var b = fs.writeBatch(db);
-            seedBatch(b);
-            b.commit().catch(function (e) { if (h) h.onError(e); });
-          }
-
-          h.onData(list);
-          sendStatus();
-          if (!fromCache) flush();
-        }, function (e) { if (h) h.onError(e); });
-
-        opts.onOnline(function () { if (h) { sendStatus(); flush(); } });
-        opts.onOffline(sendStatus);
+        listen();
+        opts.onOnline(function () { if (h) { sendStatus(); refresh(); flush(); } });
+        opts.onOffline(function () { if (h) sendStatus(); });
+        if (opts.onVisible) opts.onVisible(function () { if (h) refresh(); });
+        checkTimer = setInterval(function () {
+          if (h && opts.isOnline() && (!opts.isVisible || opts.isVisible())) checkServer();
+        }, CHECK_MS);
+        if (checkTimer.unref) checkTimer.unref(); // tests: don't keep Node running
         sendStatus();
       },
+
+      // Listens again and reads the latest count from the server. Used when
+      // the page comes back on screen; the tests call it too.
+      refresh: function () { refresh(); return checkServer(); },
 
       run: function (dir, n) {
         var item = { kind: "run", dir: dir, n: n };
@@ -242,6 +295,8 @@
       stop: function () {
         if (unsubscribe) unsubscribe();
         unsubscribe = null;
+        clearInterval(checkTimer);
+        checkTimer = null;
         h = null;
       },
 

@@ -19,6 +19,7 @@ The app is one screen:
 - **Today's runs** lists every run with its time. **Undo** removes the most recent one if someone tapped wrong.
 - **Reset demo**: tap once, then again within 4 seconds. It brings back the sample data on every phone (8 people still waiting at the stadium). In the live test this button is **Start a new game (clear the count)** and clears the count to zero.
 - Double tap does not zoom. Pinch with two fingers still does.
+- In the live test, every signed-in screen updates by itself. Under the times it says **Count checked** and the time this phone last heard from the server. The app also listens afresh when a phone is unlocked or the page comes back on screen, and checks the server every 20 seconds while the page is open.
 
 Head counts only, never names.
 
