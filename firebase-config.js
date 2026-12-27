@@ -1,21 +1,18 @@
 /*
  * Farmington App - Firebase settings.
  *
- * Leave this file as it is to run in "Local demo mode" (each phone keeps its
- * own data, nothing is shared).
- *
- * To make phones sync live, replace each PASTE_... value below with the
- * matching value from your Firebase project. The README explains where to
- * find them, step by step. Keep the quote marks around each value.
+ * These are the values of Luigi's Firebase project (farmington-8a0e3), so the
+ * app runs as the signed-in live test. Put the PASTE_... placeholders back to
+ * return to the local demo with invented numbers.
  *
  * These values are not secret passwords: Firebase expects them to be visible
  * in web pages. What protects the data is the Firestore security rules.
  */
 window.FARMINGTON_FIREBASE_CONFIG = {
-  apiKey: "PASTE_API_KEY_HERE",
-  authDomain: "PASTE_AUTH_DOMAIN_HERE",
-  projectId: "PASTE_PROJECT_ID_HERE",
-  storageBucket: "PASTE_STORAGE_BUCKET_HERE",
-  messagingSenderId: "PASTE_MESSAGING_SENDER_ID_HERE",
-  appId: "PASTE_APP_ID_HERE"
+  apiKey: "AIzaSyCV69TRTVZJUMO9R7_PiQzgM2KiBmrxXWA",
+  authDomain: "farmington-8a0e3.firebaseapp.com",
+  projectId: "farmington-8a0e3",
+  storageBucket: "farmington-8a0e3.firebasestorage.app",
+  messagingSenderId: "511451128371",
+  appId: "1:511451128371:web:0ab2c0437922f78f527946"
 };
